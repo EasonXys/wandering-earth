@@ -1,515 +1,290 @@
-<template>
-  <div>
-    <div class="earth-container"></div>
-  </div>
-</template>
-
 <script setup lang="ts">
-import { onBeforeMount, onBeforeUnmount, onMounted, ref } from "vue";
-import * as THREE from "three";
-import { Texture } from "three";
-import {
-  OrbitControls,
-  type GLTF,
-  GLTFLoader,
-  DRACOLoader,
-  BufferGeometryUtils,
-  EffectComposer,
-  RenderPass,
-  OutlinePass,
-  UnrealBloomPass,
-  ShaderPass,
-  FilmPass,
-  DotScreenPass,
-  GlitchPass,
-  AfterimagePass,
-  RenderPixelatedPass,
-  OutputPass
-} from './import'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
+import { createDrive, type EngineCommand } from './kinematics'
+import { duration, mountScene, type View } from './scene'
 
+const views = { film: '电影模式', orbit: '地球全景', voyage: '航行跟拍', engine: '发动机', nozzle: '喷口特写' }
+const chapters = ['远望', '掠地', '加力', '远航']
+const view = ref<View>('film')
+const viewport = ref<HTMLElement>()
+const selector = ref<HTMLElement>()
+const viewButton = ref<HTMLButtonElement>()
+const timeline = ref<HTMLInputElement>()
+const title = ref<HTMLElement>()
+const menu = ref(false)
+const hidden = ref(false)
+const playing = ref(false)
+const second = ref(0)
+const playbackLabel = computed(() => playing.value ? '暂停' : second.value === duration ? '重播' : '播放')
+const drive = createDrive()
+const command = reactive(drive.target)
+const pose = shallowRef(drive.update(0))
+const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
+let scene: ReturnType<typeof mountScene> | undefined
+let playhead = 0
+let resumeAfterDrag = false
 
-import { infoMap, RADIUS, Coordinate } from "../../constants";
-import { generateStars } from "../../utils/Stars";
-import { getFlameMaterial } from '../../utils/flame'
-
-// import earthImg from "@/assets/earth/earth_snow.jpg";
-import earthImg from "@/assets/earth_new.jpeg";
-import cloudsImg from "@/assets/earth/earth_clouds.jpeg";
-import bumpMapImg from "@/assets/earth/earth_bump_4k.jpeg";
-import specularMapImg from "@/assets/earth/earth_specular_map.jpeg";
-
-let time = 0;
-const clock = new THREE.Clock();
-let flameMat: THREE.ShaderMaterial;
-let atmosphere: THREE.Mesh;
-let starsGroup: THREE.Points;
-let outlinePass: OutlinePass
-let unrealBloomPass: UnrealBloomPass
-let composer: EffectComposer
-
-const gltfLoader = new GLTFLoader();
-const dracoLoader = new DRACOLoader();
-dracoLoader.setDecoderPath('/gltf');
-gltfLoader.setDRACOLoader(dracoLoader);
-
-let scene = null as unknown as THREE.Scene
-let camera = null as unknown as THREE.PerspectiveCamera
-let renderer = null as unknown as THREE.WebGLRenderer
-let controls = null as unknown as OrbitControls
-
-
-const newInfoArr = ref([] as Record<string, number>[])
-
-/**
- * 窗口大小变动时调用
- */
-const handleWindowResize = () => {
-  const width = window.innerWidth
-  const height = window.innerHeight
-  renderer.setSize(width, height);
-  camera.aspect = width / height;
-  camera.updateProjectionMatrix();
+function setView(next: View) {
+  if (!Object.hasOwn(views, next)) throw new RangeError('Unknown camera view')
+  menu.value = false
+  view.value = next
+  scene?.setView(next)
 }
 
-/**
- * 天空盒子
- */
-const generateSky = () => {
-  const geometry = new THREE.SphereGeometry(1000, 60, 40);
-  const texture = new THREE.TextureLoader().load('src/assets/universe.png');
-  const material = new THREE.MeshBasicMaterial({
-    map: texture,
-    side: THREE.BackSide,
-    color: new THREE.Color().setHex(0xffffff).multiplyScalar(0.8)
-  });
-  const mesh = new THREE.Mesh(geometry, material);
-  mesh.rotateY(Math.PI / 180 * 100)
-  scene.add(mesh);
+function set(options: Partial<EngineCommand>) {
+  for (const key of ['opening', 'throttle'] as const) {
+    const value = options[key]
+    if (value !== undefined && (!Number.isFinite(value) || value < 0 || value > 1)) {
+      throw new RangeError(key + ' must be a number between 0 and 1')
+    }
+  }
+  for (const key of ['tiltX', 'tiltZ'] as const) {
+    const value = options[key]
+    if (value !== undefined && (!Number.isFinite(value) || Math.abs(value) > 8)) {
+      throw new RangeError(key + ' must be a number between -8 and 8 degrees')
+    }
+  }
+  if (options.running !== undefined && typeof options.running !== 'boolean') {
+    throw new TypeError('running must be a boolean')
+  }
+  if (view.value === 'film') setView('orbit')
+  command.opening = options.opening ?? command.opening
+  command.throttle = options.throttle ?? command.throttle
+  command.running = options.running ?? command.running
+  command.tiltX = options.tiltX ?? command.tiltX
+  command.tiltZ = options.tiltZ ?? command.tiltZ
 }
-/**
- * 光源
- */
-const generateLight = () => {
-  const light = new THREE.DirectionalLight(0xffffff, 3)
-  light.position.set(0, 0, -500);
-  scene.add(light);
+
+function centerNozzle() {
+  command.tiltX = command.tiltZ = 0
 }
-/**
- * 星星移动动画
- * @param starsGroup 星星粒子
- */
-const animateStars = (starsGroup: THREE.Points) => {
-  if (!starsGroup) return
-  starsGroup.position.z += 1;
-  if (starsGroup.position.z > 500) {
-    starsGroup.position.z = -500;
+function limitTilt(value: number) {
+  return Math.max(-8, Math.min(8, Math.round(value * 10) / 10))
+}
+function steer(event: PointerEvent) {
+  const pad = event.currentTarget as HTMLElement
+  if (event.type === 'pointerdown') {
+    if (!event.isPrimary || event.button !== 0) return
+    pad.setPointerCapture(event.pointerId)
+    pad.focus({ preventScroll: true })
+  } else if (!pad.hasPointerCapture(event.pointerId)) return
+  // Looking along the shaft from above: right is +X, down is +Z.
+  // The outer 10% on each side leaves room for the handle at full tilt.
+  const rect = pad.getBoundingClientRect()
+  command.tiltX = limitTilt(((event.clientX - rect.left) / rect.width - 0.5) * 20)
+  command.tiltZ = limitTilt(((event.clientY - rect.top) / rect.height - 0.5) * 20)
+}
+function trim(event: KeyboardEvent) {
+  const step = event.shiftKey ? 0.1 : 0.5
+  switch (event.key) {
+    case 'ArrowLeft': command.tiltX = limitTilt(command.tiltX - step); break
+    case 'ArrowRight': command.tiltX = limitTilt(command.tiltX + step); break
+    case 'ArrowUp': command.tiltZ = limitTilt(command.tiltZ - step); break
+    case 'ArrowDown': command.tiltZ = limitTilt(command.tiltZ + step); break
+    case 'Home': centerNozzle(); break
+    default: return
+  }
+  event.preventDefault()
+}
+
+// The title and the seek bar follow the same clock as the camera, including
+// during reverse scrubbing. Only whole seconds need to update the text.
+function syncTime(time: number) {
+  playhead = time
+  second.value = Math.floor(time)
+  if (timeline.value) {
+    timeline.value.valueAsNumber = time
+    timeline.value.style.setProperty('--progress', time / duration * 100 + '%')
+  }
+  if (title.value && time < 5) {
+    const fade = Math.min(1, Math.max(0, (time - 3.55) / 1.45))
+    title.value.style.opacity = String(1 - fade * fade * (3 - 2 * fade))
+    if (!reducedMotion.matches) title.value.style.setProperty('--scale', String(1 + time * 0.009))
   }
 }
-/**
- * 行星的属性和方法
- */
-const getPlanetProto = () => ({
-  sphere: (size: number) => {
-    const sphere = new THREE.SphereGeometry(size, 64, 64);
-    return sphere;
-  },
-  material: (options: Record<string, string | number>) => {
-    let material = new THREE.MeshPhongMaterial();
-    if (options) {
-      material = Object.assign(material, options);
-    }
-    return material;
-  },
-  glowMaterial: (intensity: number, fade: number, color: number) => {
-    // Custom glow shader from https://github.com/stemkoski/stemkoski.github.com/tree/master/Three.js
-    let glowMaterial = new THREE.ShaderMaterial({
-      uniforms: {
-        c: {
-          type: "f",
-          value: intensity,
-        },
-        p: {
-          type: "f",
-          value: fade,
-        },
-        glowColor: {
-          type: "c",
-          value: new THREE.Color(color),
-        },
-        viewVector: {
-          type: "v3",
-          value: camera.position,
-        },
-      },
-      vertexShader: `
-        uniform vec3 viewVector;
-        uniform float c;
-        uniform float p;
-        varying float intensity;
-        void main() {
-          vec3 vNormal = normalize( normalMatrix * normal );
-          vec3 vNormel = normalize( normalMatrix * viewVector );
-          intensity = pow( c - dot(vNormal, vNormel), p );
-          gl_Position = projectionMatrix * modelViewMatrix * vec4( position, 1.0 );
-        }`,
-      fragmentShader: `
-        uniform vec3 glowColor;
-        varying float intensity;
-        void main() 
-        {
-          vec3 glow = glowColor * intensity;
-          gl_FragColor = vec4( glow, 1.0 );
-        }`,
-      side: THREE.BackSide,
-      blending: THREE.AdditiveBlending,
-      transparent: true,
-    } as THREE.ShaderMaterialParameters);
-    return glowMaterial;
-  },
-  texture: (material: any, property: any, uri: string) => {
-    let textureLoader = new THREE.TextureLoader();
-    textureLoader.load(uri, function (texture: Texture) {
-      material[property] = texture;
-      material.needsUpdate = true;
-    });
-  },
-});
 
-const createPlanet = (options: any) => {
-  // 行星表面
-  let surfaceGeometry = getPlanetProto().sphere(options.surface.size);
-  let surfaceMaterial = getPlanetProto().material(options.surface.material);
-  let surface = new THREE.Mesh(surfaceGeometry, surfaceMaterial);
-
-  // 行星大气层
-  let atmosphereGeometry = getPlanetProto().sphere(
-    options.surface.size + options.atmosphere.size
-  );
-  let atmosphereMaterialDefaults = {
-    side: THREE.DoubleSide,
-    transparent: true,
-  };
-  let atmosphereMaterialOptions = Object.assign(
-    atmosphereMaterialDefaults,
-    options.atmosphere.material
-  );
-  let atmosphereMaterial = getPlanetProto().material(atmosphereMaterialOptions);
-  atmosphere = new THREE.Mesh(atmosphereGeometry, atmosphereMaterial);
-
-  // 行星光辉效果
-  let atmosphericGlowGeometry = getPlanetProto().sphere(
-    options.surface.size +
-    options.atmosphere.size +
-    options.atmosphere.glow.size
-  );
-  let atmosphericGlowMaterial = getPlanetProto().glowMaterial(
-    options.atmosphere.glow.intensity,
-    options.atmosphere.glow.fade,
-    options.atmosphere.glow.color
-  );
-  let atmosphericGlow = new THREE.Mesh(
-    atmosphericGlowGeometry,
-    atmosphericGlowMaterial
-  );
-
-  let planet = new THREE.Object3D();
-  surface.name = "surface";
-  atmosphere.name = "atmosphere";
-  atmosphericGlow.name = "atmosphericGlow";
-  planet.add(surface);
-  planet.add(atmosphere);
-  planet.add(atmosphericGlow);
-
-  // 行星表面贴图
-  for (let textureProperty in options.surface.textures) {
-    getPlanetProto().texture(
-      surfaceMaterial,
-      textureProperty,
-      options.surface.textures[textureProperty]
-    );
+function seek(seconds: number) {
+  if (!Number.isFinite(seconds)) throw new TypeError('Expected time in seconds')
+  if (view.value !== 'film') setView('film')
+  const time = Math.max(0, Math.min(duration, seconds))
+  scene?.seek(time)
+  syncTime(time)
+}
+function play(active = true) {
+  if (view.value !== 'film') setView('film')
+  if (active && playhead >= duration) seek(0)
+  scene?.play(active)
+  playing.value = active
+}
+function beginDrag(event: PointerEvent) {
+  if (!event.isPrimary || event.button !== 0) return
+  resumeAfterDrag = playing.value
+  play(false)
+  window.addEventListener('pointerup', endDrag)
+  window.addEventListener('pointercancel', endDrag)
+}
+function endDrag() {
+  window.removeEventListener('pointerup', endDrag)
+  window.removeEventListener('pointercancel', endDrag)
+  if (resumeAfterDrag && view.value === 'film' && playhead < duration) play()
+  resumeAfterDrag = false
+}
+function toggleUI() {
+  menu.value = false
+  hidden.value = !hidden.value
+}
+function dismissMenu(event: Event) {
+  if (!selector.value?.contains(event.target as Node)) menu.value = false
+}
+function handleKey(event: KeyboardEvent) {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.repeat || event.isComposing) return
+  if (event.key === 'Escape') {
+    if (menu.value) {
+      menu.value = false
+      viewButton.value?.focus()
+    } else if (hidden.value) toggleUI()
+    else if (view.value !== 'film') setView('film')
+  } else if (event.key.toLowerCase() === 'h') {
+    toggleUI()
+  } else if (event.code === 'Space' && view.value === 'film' &&
+             !(event.target instanceof HTMLButtonElement && event.target.matches(':focus-visible'))) {
+    event.preventDefault()
+    play(!playing.value)
   }
-
-  // 大气层(云层)贴图
-  for (let textureProperty in options.atmosphere.textures) {
-    getPlanetProto().texture(
-      atmosphereMaterial,
-      textureProperty,
-      options.atmosphere.textures[textureProperty]
-    );
-  }
-  return planet;
-};
-/**
- * 生成地球
- */
-const generateEarth = () => {
-  const earth_sphere = createPlanet({
-    surface: {
-      size: RADIUS - 1,
-      material: {
-        bumpScale: 0.05,
-        specular: new THREE.Color("grey"),
-        shininess: 10,
-      },
-      textures: {
-        map: earthImg,
-        bumpMap: bumpMapImg,
-        specularMap: specularMapImg,
-      },
-    },
-    atmosphere: {
-      size: 0.3,
-      material: {
-        opacity: 0.1,
-        shininess: 10,
-      },
-      textures: {
-        map: cloudsImg,
-      },
-      glow: {
-        size: .5,
-        intensity: 1,
-        fade: 7,
-        color: 0x93cfef,
-      },
-    },
-  });
-  earth_sphere.rotateX(Math.PI / 2)
-  scene.add(earth_sphere)
 }
-/**
- * 生成煤气灶及尾焰
- */
-const generateEngine = async () => {
-  // https://blog.csdn.net/weixin_40045529/article/details/108666431
-  dracoLoader.setDecoderPath("/gltf/");
-  gltfLoader.setDRACOLoader(dracoLoader);
-  const gltfModel: THREE.Group = await new Promise((res, rej) => {
-    gltfLoader.load('/engine_compressed.gltf', (gltf: GLTF) => {
-      res(gltf.scene)
-    }, (xhr) => {
-      console.log((xhr.loaded / xhr.total * 100) + '% loaded');
-    }, (err) => {
-      console.error(err)
-      rej(null)
-    })
-  })
-  const spotLight = new THREE.SpotLight(0xffffff, 10, 5);
-
-  const num = newInfoArr.value.length
-
-  let engineArr: any[] = []
-  gltfModel.traverse((node: any) => {
-    if ([
-      "未命名5905_2",
-      // "未命名5905_4"
-    ].indexOf(node.name) > -1) {
-      engineArr.push({
-        geometry: node.geometry,
-        material: node.material
-      })
-    }
-  })
-  const engineMeshArr = engineArr.map(item => {
-    return new THREE.InstancedMesh(item.geometry, item.material, num)
-  })
-
-  // flame
-  const flameGeo = new THREE.SphereGeometry(2, 4, 4);
-  flameMat = getFlameMaterial();
-  let flameModel = new THREE.Mesh(flameGeo, flameMat);
-  // gltf模型的旋转矩阵
-  let rotationQua = new THREE.Quaternion()
-  const pVec = new THREE.Vector3(0, 0, 0);
-  const upVector = new THREE.Vector3(0, 0, -1);
-
-  newInfoArr.value.forEach((item, index) => {
-    const scaleVec = new THREE.Vector3(1, 1, 1).multiplyScalar(item.scale / 5);
-    const targetVec = new THREE.Vector3(item.x, item.y, item.z);
-    if (item.z >= RADIUS) {
-      rotationQua.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI);
-    } else {
-      const toOrigin = targetVec.clone().sub(pVec);
-      toOrigin.normalize();
-      const rotationAxis = new THREE.Vector3();
-      rotationAxis.crossVectors(upVector, toOrigin).normalize();
-      const angle = Math.acos(toOrigin.dot(upVector));
-      rotationQua = rotationQua.setFromAxisAngle(rotationAxis, angle);
-    }
-    let engineMatrix = new THREE.Matrix4()
-    engineMatrix = engineMatrix.compose(targetVec, rotationQua, scaleVec)
-    engineMeshArr.forEach(item => {
-      item.setMatrixAt(index, engineMatrix)
-    })
-
-    const flameClone = flameModel.clone()
-    const lightClone = spotLight.clone()
-
-    flameClone.scale.set(item.scale, item.scale * 4, item.scale)
-    const flameScale = item.z ? 1 : 1.02
-    flameClone.position.set(flameScale * targetVec.x, flameScale * targetVec.y, flameScale * targetVec.z)
-    flameClone.rotateX(Math.PI / 2)
-
-
-    flameClone.add(lightClone)
-    scene.add(flameClone)
-  })
-
-  engineMeshArr.forEach(item => {
-    scene.add(item)
-  })
+function onMotionChange() {
+  if (reducedMotion.matches && view.value === 'film') play(false)
 }
 
-const createComposer = () => {
-  const renderScene = new RenderPass(scene, camera);
-  const v2 = new THREE.Vector2(window.innerWidth, window.innerHeight);
-  // const bloomPass = new UnrealBloomPass(v2, 150, 4, 1);
-
-  composer = new EffectComposer(renderer);
-  composer.addPass(renderScene);
-
-  //使用场景和相机创建RenderPass通道
-  const renderPass = new RenderPass(scene, camera)
-
-  //创建FilmPass通道
-  const filmPass = new FilmPass(.1, false)
-  filmPass.renderToScreen = true
-  filmPass.enabled = true
-
-  //创建DotScreenPass通道
-  const dotScreenPass = new DotScreenPass()
-  dotScreenPass.enabled = true
-
-  //创建GlitchPass通道
-  const glitchPass = new GlitchPass(1024)
-  glitchPass.enabled = true
-
-  const afterimagePass = new AfterimagePass(0.5);
-  afterimagePass.enabled = true
-
-  const renderPixelatedPass = new RenderPixelatedPass(1, scene, camera);
-  composer.addPass(renderPixelatedPass);
-
-  // const outputPass = new OutputPass();
-
-  //创建效果组合器
-  composer = new EffectComposer(renderer)
-  composer.addPass(renderPass)
-  // composer.addPass(dotScreenPass)
-  // composer.addPass(afterimagePass);
-  composer.addPass(filmPass)
-  // composer.addPass(renderPixelatedPass)
-  // composer.addPass(glitchPass)
-  // composer.addPass(outputPass);
+const controller = {
+  set, setView, seek, play,
+  getState: () => ({
+    target: { ...command }, view: view.value, ...pose.value,
+    angleDegrees: pose.value.angle * 180 / Math.PI,
+    seconds: playhead, playing: view.value === 'film' && playing.value,
+  }),
 }
-
-const initEnv = () => {
-  scene = new THREE.Scene();
-  scene.background = new THREE.Color("grey");
-  camera = new THREE.PerspectiveCamera(80, Number((window.innerWidth / window.innerHeight).toFixed(1)), 10, 2000);
-  camera.position.set(50, 50, 50)
-  // camera.position.set(90, 90, 200)
-  camera.lookAt(new THREE.Vector3(0, 0, 0))
-  const pixelRatio = window.devicePixelRatio
-  // 渲染器
-  renderer = new THREE.WebGLRenderer({
-    // 抗锯齿
-    antialias: pixelRatio > 1,
-    alpha: true,
-  });
-  renderer.setSize(window.innerWidth, window.innerHeight);
-  renderer.setPixelRatio(window.devicePixelRatio || 1);
-  renderer.autoClear = false;
-
-  const earthContainer = document.querySelector(".earth-container");
-  if (!earthContainer) return;
-  earthContainer.appendChild(renderer.domElement);
-  // 坐标系
-  // const axesHelper = new THREE.AxesHelper(300);
-  // scene.add(axesHelper);
-
-
-  // 控制器
-  controls = new OrbitControls(camera, renderer.domElement);
-  controls.update();
-  window.addEventListener('resize', handleWindowResize)
-  createComposer()
+declare global {
+  interface Window { planetEngine?: typeof controller }
 }
-
-// 渲染场景
-const render = () => {
-  if (!renderer || !camera || !scene || !controls) return
-  const delta = clock.getDelta();
-  time += delta;
-
-
-  flameMat && (flameMat.uniforms.time.value = +(time * 20).toFixed(2));
-
-  animateStars(starsGroup)
-
-
-  // 摄像机椭圆曲线环绕
-  camera.position.x = 90 * Math.sin(time / 10)
-  camera.position.y = 90 * Math.cos(time / 10)
-  camera.position.z = 200 * Math.cos(time / 10)
-  // 云层飘动
-  // atmosphere.rotation.y = Math.cos(time / 50)
-  // atmosphere.rotation.x = Math.cos(time / 50)
-  // atmosphere.rotation.z = Math.cos(time / 50)
-
-  controls.update();
-  composer.render(delta)
-  requestAnimationFrame(render);
-
-
-};
-
-onBeforeMount(() => {
-  Array.from(infoMap).forEach(([key, value]) => {
-    const { num, scale } = value
-    let c = { x: 0, y: 0, z: 0 }
-    let res = []
-    for (let i = 0; i < num; i++) {
-      c = new Coordinate(key, i * (360 / num), scale)
-      res.push(c)
-    }
-    newInfoArr.value.push(...res)
-  })
-})
-
+defineExpose(controller)
 onMounted(() => {
-  initEnv()
-  generateSky()
-  generateLight()
-  starsGroup = generateStars(scene);
-  generateEarth()
-  generateEngine()
-
-  render();
-});
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', handleWindowResize)
-  // 材质释放内存
-  scene.traverse((v) => {
-    if (v instanceof THREE.Mesh) {
-      v.geometry.dispose();
-      v.material.dispose();
+  scene = mountScene(viewport.value!, drive, (next, time, active) => {
+    if (pose.value.opening !== next.opening || pose.value.power !== next.power ||
+        pose.value.tiltX !== next.tiltX || pose.value.tiltZ !== next.tiltZ) pose.value = next
+    if (view.value === 'film') {
+      if (time !== playhead) syncTime(time)
+      playing.value = active
     }
   })
-  // 清除场景和模型相关信息
-  scene.clear()
-  clock.stop()
-
+  syncTime(playhead)
+  play(!reducedMotion.matches)
+  reducedMotion.addEventListener('change', onMotionChange)
+  window.addEventListener('keydown', handleKey)
+  window.planetEngine = controller
+})
+onBeforeUnmount(() => {
+  if (window.planetEngine === controller) delete window.planetEngine
+  resumeAfterDrag = false
+  endDrag()
+  window.removeEventListener('keydown', handleKey)
+  reducedMotion.removeEventListener('change', onMotionChange)
+  scene?.dispose()
 })
 </script>
 
+<template>
+  <main class="system" :class="{ immersive: hidden, film: view === 'film' }"
+    @pointerdown="dismissMenu" @focusin="dismissMenu">
+    <div ref="viewport" class="viewport" :aria-label="view === 'film' ? '流浪地球，三维影片' : views[view] + '，拖动旋转，滚轮缩放'"
+      @click="hidden && toggleUI()"></div>
+    <div class="interface">
+      <h1 ref="title" v-show="view === 'film' && second < 5" class="opening">
+        流浪地球
+        <span lang="en">THE WANDERING EARTH</span>
+      </h1>
 
+      <header>
+        <nav ref="selector" aria-label="选择视角">
+          <button ref="viewButton" class="choose-view" aria-controls="views" :aria-expanded="menu" @click="menu = !menu">
+            {{ views[view] }}
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
+          </button>
+          <div v-show="menu" id="views">
+            <button v-for="(label, id) in views" :key="id" :aria-pressed="view === id"
+              @click="setView(id); viewButton?.focus()">{{ label }}</button>
+          </div>
+        </nav>
+        <button class="hide-ui" title="隐藏界面 (H)" aria-label="隐藏界面" aria-keyshortcuts="H" @click="toggleUI">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M1.5 12S5.3 5 12 5s10.5 7 10.5 7S18.7 19 12 19 1.5 12 1.5 12Z"/>
+            <circle cx="12" cy="12" r="3.2"/>
+          </svg>
+        </button>
+      </header>
 
-<style scoped>
-.earth-container {
-  background-color: #f4f4f4;
-  width: 100%;
-  height: 100%;
-  overflow: hidden;
-}
-</style>
+      <section v-show="view === 'film'" class="transport" aria-label="影片播放">
+        <button class="play" :aria-label="playbackLabel" :title="playbackLabel + ' (空格)'" aria-keyshortcuts="Space" @click="play(!playing)">
+          <svg v-if="playing" viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3" d="M7 4v16m10-16v16"/></svg>
+          <svg v-else-if="second === duration" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10a8.5 8.5 0 1 1 .6 6M3 4v6h6"/></svg>
+          <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M6 3v18l15-9Z"/></svg>
+        </button>
+        <time>00:{{ String(second).padStart(2, '0') }}</time>
+        <div class="scrub">
+          <div class="chapters">
+            <button v-for="(label, index) in chapters" :key="label"
+              :aria-current="Math.min(3, Math.floor(second / 8)) === index ? 'step' : undefined"
+              @click="seek(index * 8)">{{ label }}</button>
+          </div>
+          <input ref="timeline" type="range" min="0" :max="duration" step="0.01" aria-label="影片进度"
+            :aria-valuetext="second + ' 秒'" @input="seek(($event.target as HTMLInputElement).valueAsNumber)"
+            @pointerdown="beginDrag"
+            @keydown.left.prevent="seek(playhead - 1)" @keydown.right.prevent="seek(playhead + 1)">
+        </div>
+        <time class="total">00:{{ duration }}</time>
+      </section>
+
+      <section v-if="view !== 'film'" class="console" aria-label="发动机控制">
+        <button class="power" :class="{ on: command.running }" :aria-pressed="command.running"
+          :title="command.running ? '关闭发动机' : '启动发动机'" @click="command.running = !command.running">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v9M6.5 5.5a9 9 0 1 0 11 0"/></svg>
+          {{ command.running ? '停机' : '启动' }}
+        </button>
+        <label>
+          <span class="reading">喷口开度 <small>{{ (pose.angle * 180 / Math.PI).toFixed(1) }}°</small>
+            <output>{{ Math.round(command.opening * 100) }}%</output>
+          </span>
+          <input type="range" min="0" max="1" step="0.01" v-model.number="command.opening" aria-label="喷口开度"
+            :aria-valuetext="Math.round(command.opening * 100) + '%'" :style="{ '--progress': command.opening * 100 + '%' }">
+        </label>
+        <label>
+          <span class="reading">推力设定
+            <small>{{ pose.power > 0 ? (command.running ? '运行中' : '停机中') : '待机' }}</small>
+            <output>{{ Math.round(command.throttle * 100) }}%</output>
+          </span>
+          <input type="range" min="0" max="1" step="0.01" v-model.number="command.throttle" aria-label="推力设定"
+            :aria-valuetext="Math.round(command.throttle * 100) + '%'" :style="{ '--progress': command.throttle * 100 + '%' }">
+        </label>
+        <div class="steering">
+          <div class="joystick" role="group" tabindex="0" aria-roledescription="双轴摇杆"
+            aria-label="喷口偏转，方向键调整，按住 Shift 微调，Home 回正" aria-describedby="tilt-values"
+            title="向右 +X，向下 +Z，各 ±8°。拖动或按方向键，双击回正"
+            @pointerdown="steer" @pointermove="steer" @dblclick="centerNozzle" @keydown="trim">
+            <span class="stick" :style="{ left: 50 + command.tiltX * 5 + '%', top: 50 + command.tiltZ * 5 + '%' }"></span>
+          </div>
+          <span class="tilt-label">喷口偏转</span>
+          <button class="center-nozzle" title="将喷口偏转角归零" @click="centerNozzle">回正</button>
+          <output id="tilt-values" aria-label="喷口目标角度">
+            <span>X {{ command.tiltX.toFixed(1) }}°</span>
+            <span>Z {{ command.tiltZ.toFixed(1) }}°</span>
+          </output>
+        </div>
+        <button class="reset" title="复位当前视角" @click="setView(view)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10a8.5 8.5 0 1 1 .6 6M3 4v6h6"/></svg>
+          复位视角
+        </button>
+      </section>
+    </div>
+    <button v-if="hidden" class="restore" title="显示界面 (H)" aria-keyshortcuts="H" @click="toggleUI">显示界面</button>
+  </main>
+</template>
