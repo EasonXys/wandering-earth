@@ -1,6 +1,7 @@
 import * as T from 'three'
 import { solveNozzle } from './kinematics'
 import { north } from './cosmos'
+import { stationRings, RADIUS, focusLongitude as longitude } from '../../constants'
 
 export const duration = 32
 const mix = T.MathUtils.lerp
@@ -9,7 +10,7 @@ const origin = new T.Vector3()
 // The target is a real station on the 45° ring. A moving observer lets
 // Earth overtake it, descending from the forward ice cap towards the aft
 // engine field along a meridian. In the station frame -Z points aft.
-const longitude = Math.PI * 2 * 29.5 / 56
+const [latitude, , siteScale] = stationRings[7]
 const equator = new T.Vector3(Math.cos(longitude),Math.sin(longitude),0)
   .applyQuaternion(new T.Quaternion().setFromUnitVectors(new T.Vector3(0,0,1),north))
 const tangent = new T.Vector3()
@@ -17,16 +18,36 @@ const ahead = new T.Vector3()
 const up = new T.Vector3()
 const groundTrack = new T.Quaternion()
 const worldUp = new T.Vector3(0,1,0)
+const siteNormal=equator.clone().applyAxisAngle(new T.Vector3().crossVectors(equator,north).normalize(),T.MathUtils.degToRad(latitude))
+const east = new T.Vector3().crossVectors(north,siteNormal).normalize()
+const forward = new T.Vector3().crossVectors(east,siteNormal)
+const toWorld = new T.Quaternion().setFromRotationMatrix(new T.Matrix4().makeBasis(east, siteNormal, forward))
+const approachCamera = new T.PerspectiveCamera()
+export const transitionStart = 12.07
+export const transitionEnd = 12.95
+
+function approach(camera:T.PerspectiveCamera, t:number) {
+  const aspect = camera.aspect
+  // One continuous descent and flare along the approach causeway.
+  const f = (t-12.5)/3.5
+  const r = (26.2 - 21.7*f + 1.4*f*f)*mix(Math.max(1, .83/aspect),1,smooth(f,.17,1))
+  const a = .04 + 1.055 * smooth(f,.16,1.13)
+  const y = .94 + 15.8 * Math.pow(1-f,2.8) + 3.38 * smooth(f,.51,1.)
+  camera.position.set(r*Math.sin(a), y, r*Math.cos(a))
+  camera.lookAt(0,2.41+2.01*smooth(f,.38,1.),0)
+  camera.fov = 57 - 13 * smooth(f,.45,1.)
+  camera.rotateZ(-.048 * Math.sin(Math.PI*f))
+}
 
 // All shots use absolute time. A seek, a replay and a dropped frame therefore
 // resolve to the same linkage positions, lens and camera orientation.
-export function flight(camera: T.PerspectiveCamera, t: number) {
+export function flight(camera: T.PerspectiveCamera, t: number, outer = false) {
   const aspect = camera.aspect
   const portrait = aspect < 1.08
-  const site = t >= 12.5 && t < 24
+  const site = !outer && t >= transitionStart && t < 24
   let offsetX = 0, offsetY = 0, bank = 0
 
-  if (t < 12.5) {
+  if (t < transitionStart || outer) {
     const title = 1 - smooth(t, 3, 6.5)
     const progress = smooth(t, 3.8, 13)
     const dive = smooth(t, 4.35, 12.82)
@@ -49,40 +70,45 @@ export function flight(camera: T.PerspectiveCamera, t: number) {
     offsetX = portrait ? 0 : .164 * title
     offsetY = portrait ? .095 * title : 0
     bank = -.065 * Math.sin(Math.PI * pass)
+
+    // Project the same approach path in orbital and local coordinates.
+    // By the time terrain detail fades in the two lenses are coincident.
+    if (t > 10.76) {
+      const blend=smooth(t,10.76,transitionStart)
+      approachCamera.aspect=aspect
+      approach(approachCamera,t)
+      camera.position.lerp(approachCamera.position.multiplyScalar(siteScale)
+        .applyQuaternion(toWorld).addScaledVector(siteNormal,RADIUS-1),blend)
+      camera.quaternion.slerp(approachCamera.quaternion.premultiply(toWorld),blend)
+      camera.fov=mix(camera.fov,approachCamera.fov,blend)
+      bank*=1-blend
+    }
   } else if (t < 16) {
-    // One continuous descent and flare along the approach causeway.
-    const f = (t-12.5)/3.5
-    const r = (26.2 - 21.7*f + 1.4*f*f)*Math.max(1, .83/aspect)
-    const a = .04 + .28 * smooth(f,.02,1.2)
-    const y = .94 + 15.8 * Math.pow(1-f,2.8) + 1.3 * smooth(f,.72,1.)
-    camera.position.set(r*Math.sin(a), y, r*Math.cos(a))
-    camera.lookAt(0,1.64+1.28*smooth(f,.44,1.),0)
-    camera.fov = 57 - 13 * smooth(f,.45,1.)
-    bank = -.048 * Math.sin(Math.PI*f)
+    approach(camera, t)
   } else if (t < 18.9) {
     // Follow the clevis during the first part of the deployment.
     const f = (t - 16) / 2.9
-    const a = .299 + .64 * f
-    const r = (5.90 - 1.18 * smooth(f,0,.9)) * Math.max(1, .66 / aspect)
-    camera.position.set(r * Math.sin(a), 2.24 + 1.28 * f, r * Math.cos(a))
-    camera.lookAt(0, 2.95, 0)
+    const a = 1.043 + .60 * f
+    const r = 5.90 - 1.18 * smooth(f,0,.9)
+    camera.position.set(r * Math.sin(a), 4.32 + 1.22 * f, r * Math.cos(a))
+    camera.lookAt(0, 4.42, -.29*f)
     camera.fov = 44 - 6*smooth(f,0,.8)
     bank = .06 * Math.sin(Math.PI*f)
   } else if (t < 20.85) {
     // Keep the observer outside the active plume as the nozzle opens.
     const f = (t - 18.9) / 1.95
-    const a = .94 + .95 * f
+    const a = 1.643 + .48 * f
     const r = 4.72 + 3.88 * smooth(f,0,1)
-    camera.position.set(Math.sin(a)*r, 3.52+5.4*smooth(f,0,1), Math.cos(a)*r)
-    camera.lookAt(0, 2.95+.22*f, 0)
+    camera.position.set(Math.sin(a)*r, 5.54+2.90*smooth(f,0,1), Math.cos(a)*r)
+    camera.lookAt(0, 4.42+.22*f, -.29)
     camera.fov = 38+12*smooth(f,0,1)
     bank = .085 * Math.sin(f*Math.PI)
   } else if (site) {
     const f = (t - 20.85) / 3.15
-    const a = .32 + .32 * f
+    const a = 1.32 - .51 * f
     const r = (8.2 + 10 * (1 - (1 - f) ** 2)) * Math.max(1, .83 / aspect)
     camera.position.set(r * Math.sin(a), mix(1.43, 2.4, f), r * Math.cos(a))
-    camera.lookAt(0, mix(2.97, 2.2, f), 0)
+    camera.lookAt(0, mix(4.1, 2.75, f), 0)
     camera.fov = 43
     offsetX = portrait ? 0 : .082 * f
     bank = .075 * (1 - f)
@@ -105,7 +131,7 @@ export function flight(camera: T.PerspectiveCamera, t: number) {
   // One continuous cruise-to-boost command, independent of camera cuts.
   const opening = .31 + .61 * smooth(t, 16.23, 20.84)
   const power = .48 + .44 * smooth(t, 17.65, 21.62)
-  const tiltX = 7.5 * smooth(t,16.7,20.24) - 12.4 * smooth(t,20.95,23.9)
-  const tiltZ = -6 * smooth(t,17.4,20.8) + 8 * smooth(t,21.3,24)
+  const tiltX = 7.5 * smooth(t,16.7,20.24) - 7.5 * smooth(t,20.95,23.9)
+  const tiltZ = -6 * smooth(t,17.4,20.8) + 6 * smooth(t,21.3,24)
   return { site, pose: { opening, power, tiltX, tiltZ, ...solveNozzle(opening) } }
 }

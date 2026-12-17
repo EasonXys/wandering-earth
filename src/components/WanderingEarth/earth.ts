@@ -42,7 +42,7 @@ export function createEarth(loader: T.TextureLoader, time: T.IUniform<number>, p
         vec3 windows=vec3(1.,.617,.268)*pow(city,.79)*.93;
         float south=dot(-pole,N);
         float cap=smoothstep(.931,.963,south+.048*(base.r-.5));
-        vec3 ice=mix(base*vec3(.79,.92,1.03),vec3(.91,.958,1.),cap*.72);
+        vec3 ice=mix(base*vec3(.93,.97,1.),vec3(.91,.958,1.),cap*.72);
         vec3 terrain=mix(ice,vec3(.91,.967,1.),clouds*.88);
         float facing=clamp(dot(N,V),0.,1.);
         float edge=1.-facing;
@@ -51,15 +51,24 @@ export function createEarth(loader: T.TextureLoader, time: T.IUniform<number>, p
         float shadow=texture2D(cloudMap,cloudUv+vec2(-.001,.0013)).r;
         terrain*=1.-.48*max(0.,shadow-clouds);
         float skylight=smoothstep(-.37,.2,light);
-        vec3 lit=terrain*(vec3(.136,.205,.28)+vec3(1.05,1.08,1.1)*pow(max(light,0.),.61));
-        lit+=vec3(.042,.12,.21)*skylight*terrain.b;
-        lit+=vec3(.172,.172,.165)*cap*skylight;
-        lit+=vec3(.046,.10,.145)*smoothstep(.07,.9,-south)*power*(clouds+.28);
-        lit+=windows*(1.-day)*(.98-.54*clouds);
-        lit+=vec3(.16,.30,.49)*pow(edge,2.7)*(.41+day);
-        lit+=vec3(.49,.77,.98)*pow(edge,9.)*(.32+.65*day+.085*power);
+        vec3 lit=terrain*(vec3(.158,.187,.217)+vec3(.96,.968,.982)*pow(max(light,0.),.61));
+        lit+=vec3(.084,.096,.119)*skylight*terrain.b;
+        lit+=vec3(.124,.127,.125)*cap*skylight;
+        lit+=vec3(.047,.068,.083)*smoothstep(.07,.9,-south)*power*(clouds+.28);
+        // Micro-relief on the ice comes into view beneath the cloud deck.
+        float low=1.-smoothstep(37.,49.,length(cameraPosition));
+        vec2 ground=.12+.76*abs(2.*fract(coord*vec2(36.,19.)) - 1.);
+        float grain=texture2D(cloudMap,ground).r;
+        lit+=vec3(.038,.068,.097)*low*(.14+grain);
+        // Grade only reflected light. Keep the emissive stations, city lights
+        // and plasma on independent exposures so they read against the ice.
+        float luma=dot(lit,vec3(.2126,.7152,.0722));
+        lit=mix(vec3(luma),lit,.46)*mix(.76,.59,smoothstep(.025,.78,luma));
+        lit+=windows*(1.-day)*(.73-.45*clouds);
+        lit+=vec3(.125,.173,.217)*pow(edge,2.9)*(.31+day);
+        lit+=vec3(.40,.53,.635)*pow(edge,10.)*(.23+.58*day+.045*power);
         float dawn=exp(-length(-V-sun)*12.);
-        lit+=vec3(1.45,.74,.26)*dawn*(.1+pow(edge,2.)*1.6);
+        lit+=vec3(1.12,.628,.302)*dawn*(.1+pow(edge,2.)*1.6);
         // Preserve relief on the sunlit ice shelf without clipping to flat white.
         vec3 highlights=max(lit-.68,0.);
         lit=min(lit,vec3(.68))+.315*(1.-exp(-highlights*3.));
@@ -83,11 +92,11 @@ export function createEarth(loader: T.TextureLoader, time: T.IUniform<number>, p
         vec3 tangent=point-dot(point,V)*V;
         float h=length(tangent)/radius-1.;
         float k=smoothstep(0.,2.,length(cameraPosition)-radius);
-        float bright=.38+.49*smoothstep(-.15,.44,dot(normalize(tangent),sun));
+        float bright=.24+.42*smoothstep(-.15,.44,dot(normalize(tangent),sun));
         float glow=.54*exp(-max(0.,h)*211.)+.31*exp(-max(0.,h)*62.)+.15*exp(-max(0.,h)*20.);
-        vec3 c=mix(vec3(.086,.333,.72),vec3(.63,.94,1.),exp(-max(0.,h)*260.));
+        vec3 c=mix(vec3(.17,.28,.408),vec3(.78,.89,.98),exp(-max(0.,h)*260.));
         c+=vec3(1.8,.83,.26)*exp(-length(-V-sun)*17.);
-        gl_FragColor=vec4(c,k*bright*glow*(1.+power*.18));
+        gl_FragColor=vec4(c,k*bright*glow*(1.+power*.08));
       }`,
   }))
   air.renderOrder=2

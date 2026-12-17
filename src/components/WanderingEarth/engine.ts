@@ -6,6 +6,8 @@ import { nozzle as n, nozzleAxis, solveNozzle, type EnginePose } from './kinemat
 const graphite = 0x263039, joint = 0x111920, steel = 0x55626a, alloy = 0x879395
 const ceramic = 0x98a3a2, oxide = 0x7e4939, brass = 0x795f4c, chrome = 0xb3c3cb
 const cyan = 0x81c5eb, amber = 0xffbe7f
+export const bearingHeight = 3.86
+const inclination = -Math.PI / 4
 
 function foundation(group: T.Group, metal: T.Material, lamps: T.Material) {
   const frame = new Assembly(), light = new Assembly()
@@ -34,9 +36,6 @@ function foundation(group: T.Group, metal: T.Material, lamps: T.Material) {
   frame.ring(joint, 1.568, 1.701, .31, .91)
   frame.ring(steel, 1.693, 1.87, .082, 1.2)
   frame.ring(graphite, 1.631, 1.946, .083, 1.2)
-  // Spherical race centred on the two-axis joint. Its envelope is
-  // invariant under the rotation of the upper nozzle assembly.
-  frame.add(new T.SphereGeometry(1.34,96,24,0,Math.PI*2,1.30,.82),steel,0,n.swivelHeight)
   light.ring(cyan, 1.576, 1.67, .016, 1.52)
   frame.build(group, metal)
   light.build(group, lamps)
@@ -57,6 +56,77 @@ function foundation(group: T.Group, metal: T.Material, lamps: T.Material) {
   ports.build(group, lamps, 112)
 }
 
+// The 45° station's aft meridian points along local -Z. The deck stays
+// horizontal; a fixed elbow carries the load to the inclined ball seat.
+function thrustMount(group: T.Group, metal: T.Material, lamps: T.Material) {
+  const mount = new T.Group()
+  mount.position.y = bearingHeight
+  mount.rotation.x = inclination
+  group.add(mount)
+
+  const flange = new Assembly(), lights = new Assembly()
+  // The top face lies outside the swept volume of the steering collar.
+  flange.ring(steel,1.54,-.804,.128,.84,1.64)
+  flange.ring(graphite,1.59,-.679,.131,.88)
+  flange.ring(alloy,1.66,-.599,.046,.91)
+  flange.ring(steel,1.57,-.536,.098,.86,1.43)
+  flange.ring(joint,1.34,-.459,.062,.85,1.29)
+  // The ball is hollow. Keep its front edge behind the core plane even
+  // at the combined X/Z stop (0.998 sin(11.25°) < 2.565 - 2.36).
+  flange.add(new T.SphereGeometry(.998,96,24,0,Math.PI*2,Math.PI/2,.72),chrome,0,0)
+  lights.ring(cyan,1.599,-.676,.014,1.57)
+  flange.build(mount,metal)
+  lights.build(mount,lamps)
+
+  const frame = new Assembly(), markers = new Assembly()
+  frame.ring(joint,1.446,2.036,.17,.75)
+  frame.ring(alloy,1.544,2.08,.05,.91)
+  // Loft from a level inlet to the inclined upper flange. Both ends use
+  // the same azimuth, so the longitudinal ribs follow the shell exactly.
+  type Point = [number, number, number]
+  function point(theta: number, radius: number, fraction: number): Point {
+    const bottom = new T.Vector3(radius*Math.sin(theta),2.084,radius*Math.cos(theta))
+    const top = new T.Vector3(bottom.x,-.835,bottom.z).applyQuaternion(mount.quaternion).add(mount.position)
+    return bottom.lerp(top,fraction).toArray()
+  }
+  const jacket = new T.CylinderGeometry(1,1,1,96,4,true)
+  const { position, uv } = jacket.attributes
+  for (let i=0;i<position.count;i++) {
+    position.setXYZ(i,...point(uv.getX(i)*2*Math.PI,1.33,uv.getY(i)))
+  }
+  jacket.computeVertexNormals()
+  frame.add(jacket,graphite,0,0,0)
+
+  for (let i=0;i<24;i++) {
+    const a = Math.PI*i/12
+    const mid = a + Math.PI/24
+    frame.span(steel,point(a,1.46,0),point(a,1.46,1),.114,.183,.009)
+    frame.span(alloy,point(a,1.546,.04),point(a,1.546,.96),.026)
+    frame.span(joint,point(mid,1.379,0),point(mid,1.379,1),.071)
+    frame.span(i%3 ? steel : brass,point(mid,1.393,.04),point(mid,1.393,.97),.044)
+    for (const h of [.1,.88]) {
+      const left = point(a,1.463,h), right = point(a+Math.PI/12,1.463,h)
+      frame.span(steel,left,right,.056,.062)
+      if (h>.5) markers.span(amber,point(mid-.043,1.518,h),point(mid+.043,1.518,h),.011)
+    }
+    if (i%3===0) {
+      // External thrust struts triangulate the shell against the deck.
+      const foot: Point = [2.13*Math.sin(a),1.32,2.13*Math.cos(a)]
+      for (const side of [-1,1]) {
+        const head = point(a+side*.126,1.552,.83)
+        frame.span(graphite,foot,head,.078)
+        const knee = new T.Vector3(...foot).lerp(new T.Vector3(...head),.55).toArray()
+        frame.span(steel,foot,knee,.107)
+        frame.span(oxide,knee,head,.084)
+      }
+      frame.box(steel,.25,.205,.25,...foot,.022)
+    }
+  }
+  frame.build(group,metal)
+  markers.build(group,lamps)
+  return mount
+}
+
 function crown(group: T.Group, metal: T.Material, lamps: T.Material) {
   const mount = new Assembly()
   const light = new Assembly()
@@ -65,6 +135,9 @@ function crown(group: T.Group, metal: T.Material, lamps: T.Material) {
     part.span(alloy, [-width - 0.01, y, r], [width + 0.01, y, r], size * 0.6)
   }
   const collar = new Assembly()
+  collar.ring(graphite,1.209,n.swivelHeight-.113,.105,1.0,1.293)
+  collar.ring(alloy,1.362,n.swivelHeight-.047,.049,1.0,1.431)
+  collar.ring(joint,1.108,n.swivelHeight+.077,.197,1.0)
   collar.ring(steel,1.477,2.358,.049,1.285,1.616)
   collar.ring(graphite,1.73,2.385,.041,1.295)
   collar.ring(alloy,1.794,2.401,.032,1.22)
@@ -173,11 +246,11 @@ export function createEngine() {
   }
   foundation(group, metal, lamps)
   addStation(group, metal, lamps)
+  const mount = thrustMount(group,metal,lamps)
   const pivot = new T.Group(), moving = new T.Group()
-  pivot.position.y = n.swivelHeight
   moving.position.y = -n.swivelHeight
   pivot.add(moving)
-  group.add(pivot)
+  mount.add(pivot)
   const up = new T.Vector3(0,1,0), axis = new T.Vector3()
   const move = crown(moving, metal, lamps)
   const core = new T.Mesh(new T.CircleGeometry(1.09, 96), new T.ShaderMaterial({

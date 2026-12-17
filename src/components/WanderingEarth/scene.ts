@@ -2,13 +2,14 @@ import * as T from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { createEngine } from './engine'
 import { createCosmos } from './cosmos'
-import { duration, flight } from './flight'
+import { duration, flight, transitionStart, transitionEnd } from './flight'
 export { duration } from './flight'
 import { createSnow } from './snow'
 import { createLandscape } from './landscape'
 import { createOrbit } from './orbit'
 import { createPlume } from './plume'
 import type { EngineDrive, EnginePose } from './kinematics'
+import type { Score } from './score'
 
 export type View = 'film' | 'voyage' | 'engine' | 'nozzle' | 'orbit'
 
@@ -42,7 +43,25 @@ export function createWorld() {
   scene.add(sky, site)
   const orbit = createOrbit(loader)
   scene.add(orbit.group)
+  const outerCamera = new T.PerspectiveCamera()
+  const pixels = new T.Vector2()
+  const backdrop = new T.WebGLRenderTarget(1,1)
+  const overlap = new T.Mesh(new T.PlaneGeometry(2,2), new T.ShaderMaterial({
+    uniforms:{ layer:{value:backdrop.texture}, weight:{value:0} },
+    vertexShader:`varying vec2 v;
+      void main(){v=uv;gl_Position=vec4(position.xy,0.,1.);}`,
+    fragmentShader:`varying vec2 v;
+      uniform sampler2D layer;
+      uniform float weight;
+      void main(){gl_FragColor=vec4(texture2D(layer,v).rgb,weight);}`,
+    transparent:true,depthTest:false,depthWrite:false,
+  }))
+  overlap.frustumCulled=false
+  overlap.visible=false
+  overlap.renderOrder=100
+  scene.add(overlap)
   function show(view: View) {
+    overlap.visible=false
     const local = view === 'engine' || view === 'nozzle'
     site.visible = sky.material.uniforms.station.value = local
     orbit.group.visible = !local
@@ -57,14 +76,38 @@ export function createWorld() {
       engine.update(pose)
       plume.update(seconds, pose.power, pose.exitY, pose.exitRadius, film)
     } else {
-      orbit.update(seconds, pose)
+      orbit.update(seconds, pose, film)
     }
   }
   function sample(camera: T.PerspectiveCamera, t: number) {
     const shot = flight(camera, t)
     show(shot.site ? 'engine' : 'orbit')
     update(t, shot.pose, true)
+    if (t >= transitionStart && t < transitionEnd) {
+      outerCamera.copy(camera)
+      flight(outerCamera,t,true)
+      orbit.update(t,shot.pose)
+      overlap.material.uniforms.weight.value=1-T.MathUtils.smoothstep(t,transitionStart,transitionEnd)
+      overlap.visible=true
+    }
     return shot
+  }
+  function render(renderer: T.WebGLRenderer, camera: T.PerspectiveCamera) {
+    // Only the short handoff between levels of detail needs a second pass.
+    if(overlap.visible){
+      renderer.getDrawingBufferSize(pixels)
+      backdrop.setSize(pixels.x,pixels.y)
+      const previous=renderer.getRenderTarget()
+      const shadowDirty=renderer.shadowMap.needsUpdate
+      show('orbit')
+      renderer.setRenderTarget(backdrop)
+      renderer.render(scene,outerCamera)
+      renderer.setRenderTarget(previous)
+      renderer.shadowMap.needsUpdate=shadowDirty
+      show('engine')
+      overlap.visible=true
+    }
+    renderer.render(scene,camera)
   }
   function dispose() {
     const materials = new Set<T.Material>()
@@ -78,26 +121,46 @@ export function createWorld() {
     for (const mat of materials) {
       if (mat instanceof T.ShaderMaterial) {
         for (const { value } of Object.values(mat.uniforms)) {
-          if (value instanceof T.Texture) value.dispose()
+          if (value instanceof T.Texture && value!==backdrop.texture) value.dispose()
         }
       }
       mat.dispose()
     }
+    backdrop.dispose()
     key.shadow.dispose()
     scene.clear()
   }
-  return { scene, show, update, sample, dispose, get ready() { return ready } }
+  return { scene, show, update, sample, render, dispose, get ready() { return ready } }
 }
 
 // Original 90 / 90 / 200 elliptical chase path, phase shifted so the
 // south pole leads on screen at entry. Advance by elapsed seconds.
-export function trackVoyage(camera: T.PerspectiveCamera, seconds: number) {
+const chasePosition = new T.Vector3()
+const joinSeconds = 4
+
+export function trackVoyage(camera: T.PerspectiveCamera, seconds: number, fromFilm = false) {
   const phase = -.46 + seconds / 10
-  camera.position.set(90 * Math.sin(phase), 90 * Math.cos(phase), 200 * Math.cos(phase))
+  chasePosition.set(90 * Math.sin(phase), 90 * Math.cos(phase), 200 * Math.cos(phase))
     .multiplyScalar(Math.max(1,1.04/camera.aspect))
+  const lens = 33 + 21 * Math.sin(phase)**2
+  if (fromFilm && seconds < joinSeconds) {
+    // Recompute the end composition at the current aspect ratio so a resize
+    // during the join does not restore the first frame of the chase.
+    const blend = T.MathUtils.smoothstep(seconds, 0, joinSeconds)
+    flight(camera, duration)
+    camera.position.lerp(chasePosition, blend)
+    camera.fov = T.MathUtils.lerp(camera.fov, lens, blend)
+    if (camera.view) {
+      camera.view.offsetX *= 1 - blend
+      camera.view.offsetY *= 1 - blend
+    }
+  } else {
+    camera.position.copy(chasePosition)
+    camera.fov = lens
+    if (camera.view) camera.view.enabled = false
+  }
   camera.lookAt(0,0,0)
   camera.far = Math.max(640,camera.position.length()+400)
-  camera.fov = 33 + 21 * Math.sin(phase)**2
   camera.updateProjectionMatrix()
 }
 
@@ -113,11 +176,11 @@ export function frameView(camera: T.PerspectiveCamera, view: View, target: T.Vec
   const distance = orbit ? 142 : close ? 7.65 : 21.45
   // Keep the whole base inside the short viewport axis on narrow screens.
   const factor = Math.max(1, (orbit ? 1 : 1.53) / camera.aspect)
-  target.set(0, orbit ? 0 : close ? 2.98 : 1.48, 0)
+  target.set(0, orbit ? 0 : close ? 4.2 : 1.95, 0)
   camera.fov = orbit ? 45 : 36
   camera.far = orbit ? Math.max(640, distance * factor + 400) : 240
   if (orbit) camera.position.set(-26, 2, 100)
-  else if (close) camera.position.set(3, 2.35, 4)
+  else if (close) camera.position.set(4, 1.34, .75)
   else camera.position.set(3.55, 3.81, 9.4)
   camera.position.setLength(distance * factor).add(target)
   camera.lookAt(target)
@@ -126,7 +189,8 @@ export function frameView(camera: T.PerspectiveCamera, view: View, target: T.Vec
 }
 
 export function mountScene(host: HTMLElement, drive: EngineDrive,
-  report: (pose: EnginePose, seconds: number, active: boolean) => void) {
+  report: (pose: EnginePose, seconds: number, active: boolean, ended: boolean) => void,
+  score?: Score) {
   const renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' })
   renderer.shadowMap.enabled = true
   renderer.shadowMap.type = T.PCFSoftShadowMap
@@ -142,7 +206,7 @@ export function mountScene(host: HTMLElement, drive: EngineDrive,
 
   let view: View = 'film'
   let playing = false, playhead = 0, realtime = 0, frame = 0
-  let followTime = 0, following = false
+  let followTime = 0, following = false, fromFilm = false
   const freeLook = () => { following = false }
   controls.addEventListener('start',freeLook)
   let lastOpening = -1, lastX = 0, lastZ = 0, dirty = true
@@ -150,9 +214,13 @@ export function mountScene(host: HTMLElement, drive: EngineDrive,
     view = next
     dirty = true
     following = next === 'voyage'
+    fromFilm = false
     followTime = 0
     controls.enabled = next !== 'film'
-    if (!controls.enabled) return
+    if (!controls.enabled) {
+      camera.far=1200
+      return
+    }
     world.show(view)
     const space = view === 'orbit' || view === 'voyage'
     controls.minDistance = space ? 41 : view === 'engine' ? 8.85 : 3.35
@@ -171,7 +239,10 @@ export function mountScene(host: HTMLElement, drive: EngineDrive,
     camera.aspect = width / height
     renderer.setPixelRatio(Math.min(window.devicePixelRatio,1.6))
     renderer.setSize(width,height)
-    setView(view)
+    if (following) {
+      controls.maxDistance = 240 * Math.max(1,1.13/camera.aspect)
+      trackVoyage(camera, followTime, fromFilm)
+    } else setView(view)
   }
   resize()
   const observer = new ResizeObserver(resize)
@@ -182,20 +253,26 @@ export function mountScene(host: HTMLElement, drive: EngineDrive,
     const delta = Math.min(clock.getDelta(),.1)
     if (!world.ready) return
     let pose: EnginePose, site: boolean
+    let ended = false
     if (view === 'film') {
       if (!dirty && !playing) return
-      if (playing) playhead = Math.min(duration, playhead + delta)
+      // Seeking or scrubbing directly to the last frame is a preview.
+      if (playing && playhead < duration) {
+        playhead = Math.min(duration, score?.filmTime(playhead) ?? playhead + delta)
+        ended = playhead >= duration
+      }
       if (playhead >= duration) playing = false
       const shot = world.sample(camera,playhead)
       pose = shot.pose
       site = shot.site
     } else {
+      score?.voyage()
       realtime += delta
       pose = drive.update(delta)
       site = view === 'engine' || view === 'nozzle'
       if (following) {
         followTime += delta
-        trackVoyage(camera, followTime)
+        trackVoyage(camera, followTime, fromFilm)
       }
       controls.update()
       world.update(realtime,pose)
@@ -207,14 +284,34 @@ export function mountScene(host: HTMLElement, drive: EngineDrive,
       lastOpening = pose.opening
     }
     dirty = false
-    renderer.render(world.scene,camera)
-    report(pose,playhead,view === 'film' && playing)
+    world.render(renderer,camera)
+    if (ended) {
+      drive.takeOver(pose)
+      realtime = playhead
+      setView('voyage')
+      fromFilm = true
+      trackVoyage(camera, 0, true)
+    }
+    report(pose,playhead,view === 'film' && playing,ended)
   }
   draw()
   return {
-    setView,
-    seek(seconds: number) { playhead = T.MathUtils.clamp(seconds,0,duration); dirty = true },
-    play(active: boolean) { playing = active; dirty = true },
+    // User cuts restart the relevant cue. Automatic handoff in draw() keeps
+    // the same source playing past the last frame into the cruise loop.
+    setView(next: View) {
+      if ((view === 'film') !== (next === 'film')) score?.stop()
+      setView(next)
+    },
+    seek(seconds: number) {
+      score?.stop()
+      playhead = T.MathUtils.clamp(seconds,0,duration)
+      dirty = true
+    },
+    play(active: boolean) {
+      if (!active) score?.stop()
+      playing = active
+      dirty = true
+    },
     dispose() {
       cancelAnimationFrame(frame)
       observer.disconnect()

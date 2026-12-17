@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { createDrive, nozzle, solveNozzle } from '../src/components/WanderingEarth/kinematics.ts'
+import { Vector3 } from 'three'
+import { focusLongitude, stationRings } from '../src/constants.ts'
+import { createDrive, nozzle, nozzleAxis, exhaustAxis, solveNozzle } from '../src/components/WanderingEarth/kinematics.ts'
 
 test('the actuator stays engaged and adjacent flaps clear each other throughout travel', () => {
   let lastRadius = 0
@@ -50,5 +52,85 @@ test('opening settles without oscillation, even across frame rates and direction
     drive.target.running = true
     for (let i = 0; i < fps * 4; i++) drive.update(1 / fps)
     assert.equal(drive.update(0).power, drive.target.throttle)
+  }
+})
+
+test('two-axis steering has unit length, the specified slopes and a bounded cone', () => {
+  const radians = Math.PI / 180
+  const stop = Math.atan(Math.SQRT2 * Math.tan(8 * radians))
+  for (let x = -8; x <= 8; x += .5) {
+    for (let z = -8; z <= 8; z += .5) {
+      const axis = nozzleAxis(x, z)
+      assert.ok(Math.abs(axis.length() - 1) < 1e-12)
+      assert.ok(Math.abs(Math.atan2(axis.x, axis.y) - x * radians) < 1e-12)
+      assert.ok(Math.abs(Math.atan2(axis.z, axis.y) - z * radians) < 1e-12)
+      assert.ok(Math.acos(axis.y) <= stop + 1e-12)
+    }
+  }
+})
+
+test('diagonal slew is limited through reversals and centring, independent of aperture', () => {
+  for (const fps of [15, 30, 60, 144]) {
+    const drive = createDrive()
+    const reference = createDrive()
+    let last = drive.update(0)
+    for (const [x, z, opening] of [[8, -8, .9], [-8, 8, 0], [8, 8, .6], [0, 0, 1]]) {
+      reference.target.opening = opening
+      Object.assign(drive.target, { tiltX: x, tiltZ: z, opening })
+      for (let frame = 0; frame < 4 * fps; frame++) {
+        const next = drive.update(1 / fps)
+        const straight = reference.update(1 / fps)
+        assert.ok(Math.hypot(next.tiltX - last.tiltX, next.tiltZ - last.tiltZ) <= 14 / fps + 1e-9)
+        assert.ok(Math.abs(next.tiltX) <= 8 && Math.abs(next.tiltZ) <= 8)
+        assert.equal(next.exitRadius, straight.exitRadius)
+        assert.equal(next.ramLength, straight.ramLength)
+        last = next
+      }
+      assert.equal(last.tiltX, x)
+      assert.equal(last.tiltZ, z)
+      assert.equal(last.opening, opening)
+    }
+  }
+})
+
+test('film handoff keeps the final pose and cancels any previous actuator motion', () => {
+  const drive = createDrive()
+  Object.assign(drive.target, { opening: 0, running: false, tiltX: 8, tiltZ: -8 })
+  drive.update(.2)
+  const finalPose = { opening: .92, power: .92, tiltX: -4.9, tiltZ: 2, ...solveNozzle(.92) }
+  drive.takeOver(finalPose)
+  assert.deepEqual(drive.target, { opening: .92, throttle: .92, running: true, tiltX: -4.9, tiltZ: 2 })
+  for (let i = 0; i < 240; i++) assert.deepEqual(drive.update(1 / 60), finalPose)
+  drive.target.tiltX = 0
+  assert.ok(drive.update(1 / 60).tiltX > finalPose.tiltX)
+})
+
+test('propulsion is aft in cruise and clears the horizon through full two-axis trim', () => {
+  const toRad = Math.PI / 180
+  const [steering, propulsion] = stationRings.reduce((counts,[latitude,count]) => {
+    counts[latitude <= 0 ? 0 : 1] += count
+    return counts
+  }, [0,0])
+  assert.deepEqual([steering,propulsion], [192,583])
+  const aft = new Vector3(0,0,1)
+  for (const x of [-8,0,8]) for (const z of [-8,0,8]) {
+    const jet = exhaustAxis(x,z,focusLongitude)
+    if (!x && !z) assert.ok(jet.distanceTo(aft) < 1e-12)
+    for (const [row,[latitude,count]] of stationRings.entries()) {
+      if (latitude <= 0) continue
+      const lat = latitude * toRad
+      for (let i=0;i<count;i++) {
+        const a = 2 * Math.PI * (i + .5*(row%2)) / count
+        const up = new Vector3(Math.cos(lat)*Math.cos(a),Math.cos(lat)*Math.sin(a),Math.sin(lat))
+        assert.ok(jet.dot(up)>0)
+        if (latitude===45 && i===29) {
+          const east = new Vector3(-Math.sin(a), Math.cos(a), 0)
+          const south = new Vector3().crossVectors(east,up)
+          const axis = nozzleAxis(x,z).applyAxisAngle(new Vector3(1,0,0),-Math.PI/4)
+          const local = new Vector3(jet.dot(east),jet.dot(up),jet.dot(south))
+          assert.ok(local.distanceTo(axis) < 1e-12)
+        }
+      }
+    }
   }
 })

@@ -1,10 +1,16 @@
+@font-face {
+  font-family: "Zhi Mang Xing";
+  src: url("./assets/zhimangxing-title.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+6D41,U+6D6A,U+5730,U+7403;
+}
 :root {
   --paper: #f4f0e5;
   --gold: #e1bd82;
   --ash: #b8c0c8;
   --ink: #03060a;
   --type: "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --title: "Songti SC", "STSong", "Source Han Serif SC", "Noto Serif CJK SC", SimSun, serif;
+  --title: "Zhi Mang Xing", "Kaiti SC", "STKaiti", KaiTi, cursive;
   --edge: clamp(20px, 4vw, 88px);
   --top: max(env(safe-area-inset-top), clamp(12px, 3vh, 48px));
   --bottom: max(env(safe-area-inset-bottom), clamp(14px, 3.6vh, 56px));
@@ -71,18 +77,25 @@ button svg {
   left: 7%;
   transform: translateY(-50%) scale(var(--scale, 1));
   transform-origin: left center;
-  font: 400 clamp(42px, 6vw, 140px)/1.22 var(--title);
-  letter-spacing: .28em;
-  margin-right: -.28em;
+  font: 400 clamp(54px, 8.25vw, 194px)/1 var(--title);
+  letter-spacing: .035em;
+  color: #faf5e9;
+  -webkit-text-stroke: .011em currentColor;
   white-space: nowrap;
   text-shadow: 0 3px 36px #000d, 0 0 2px #0007;
 }
+.opening strong {
+  display: block;
+  font-weight: 400;
+  transform: rotate(-4deg) skewX(-3deg);
+}
 .opening span {
   display: block;
-  margin: 1.55em 0 0 .23em;
+  -webkit-text-stroke: 0;
+  margin: 1.28em 0 0 .48em;
   color: var(--gold);
-  font: 400 max(10px, .178em)/1.1 "Times New Roman", var(--title);
-  letter-spacing: .72em;
+  font: 400 max(10px, .145em)/1.1 "Times New Roman", var(--title);
+  letter-spacing: .84em;
 }
 header, .restore {
   position: absolute;
@@ -90,6 +103,8 @@ header, .restore {
   right: calc(var(--edge) - 12px);
 }
 header { display: flex; align-items: center; gap: 16px; }
+.music { gap: 7px; min-width: 92px; justify-content: flex-end; }
+.music[aria-pressed=true] svg { color: var(--gold); }
 nav { position: relative; }
 .choose-view {
   color: var(--paper);
@@ -266,9 +281,9 @@ small { font-size: 11px; }
   .opening {
     top: 18%;
     left: 50%;
-    font-size: 12vw;
+    font-size: 16vw;
     text-align: center;
-    text-indent: .28em;
+    text-indent: 0;
     transform-origin: center;
     transform: translate(-50%, -50%) scale(var(--scale, 1));
   }
@@ -306,11 +321,17 @@ small { font-size: 11px; }
   .reading small { display: none; }
 }
 @media (max-height: 550px) {
-  :root { --top: 4px; --bottom: 3px; }
+  @font-face {
+  font-family: "Zhi Mang Xing";
+  src: url("./assets/zhimangxing-title.woff2") format("woff2");
+  font-display: swap;
+  unicode-range: U+6D41,U+6D6A,U+5730,U+7403;
+}
+:root { --top: 4px; --bottom: 3px; }
   header { z-index: 1; }
   .console label small { display: none; }
   .console button { font-size: 11px; }
-  .opening { font-size: 6.5vw; }
+  .opening { font-size: 8vw; }
 }
 @media (max-height: 550px) and (min-width: 610px) {
   .tilt-label { display: none; }

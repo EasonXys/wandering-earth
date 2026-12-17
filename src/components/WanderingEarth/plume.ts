@@ -161,7 +161,7 @@ export function createPlume() {
     previous = time
     volume.visible = halo.visible = thrust > 0.001
     if (!volume.visible) return
-    const height = 13 * Math.pow(thrust, 0.72)
+    const height = (film ? 21 : 13) * Math.pow(thrust, 0.72)
     halo.position.y = exitY + 0.012
     halo.scale.set(6.2 * exitRadius, 1.5 * exitRadius, exitRadius + 0.18)
     volume.position.y = exitY

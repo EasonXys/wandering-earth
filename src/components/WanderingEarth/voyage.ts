@@ -67,10 +67,10 @@ export function createVoyage(time: Scalar, power: Scalar) {
       gl_Position=projectionMatrix*vec4(eye,1.);
       coord=vec2(h,uv.y);
       phase=seed.y*6.;
-      gain=(.042+.175*power)*smoothstep(.0,.14,h)*pow(1.-uv.x,1.6)
+      gain=(.217*sqrt(power))*smoothstep(.0,.14,h)*pow(1.-uv.x,1.6)
         *smoothstep(.12,.88,projected)*(.33+.67*seed.z)
         *(.55+.45*smoothstep(51.,141.,length(cameraPosition)))
-        *(.44+.82*smoothstep(.18,1.,z));
+        *(.26+1.01*smoothstep(.18,1.,z));
     }`,`
     uniform sampler2D noise;
     uniform float time;
@@ -84,7 +84,7 @@ export function createVoyage(time: Scalar, power: Scalar) {
       float fold=exp(-220.*(v-.5)*(v-.5));
       float grain=texture2D(noise,uv+curve*.019).g;
       float density=broad*broad*(.31+grain*.64)+.74*fold*grain;
-      gl_FragColor=vec4(vec3(.36,.71,1.)+vec3(.26,.15,0.)*fold,gain*density);
+      gl_FragColor=vec4(vec3(.46,.68,.927)+vec3(.24,.19,.07)*fold,gain*density);
     }`)
 
   // Fine ice shed at the leading polar cap, travelling over the spherical

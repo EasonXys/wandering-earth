@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, reactive, ref, shallowRef } from 'vue'
 import { createDrive, type EngineCommand } from './kinematics'
 import { duration, mountScene, type View } from './scene'
+import { createScore, type Score, type ScoreStatus } from './score'
 
 const views = { film: '电影模式', orbit: '地球全景', voyage: '航行跟拍', engine: '发动机', nozzle: '喷口特写' }
 const chapters = ['远望', '掠地', '加力', '远航']
@@ -14,6 +15,11 @@ const title = ref<HTMLElement>()
 const menu = ref(false)
 const hidden = ref(false)
 const playing = ref(false)
+const music = ref<ScoreStatus>('blocked')
+const musicOn = computed(() => music.value === 'on' || music.value === 'loading')
+const musicLabel = computed(() => music.value === 'error' ? '重试配乐'
+  : music.value === 'loading' ? '配乐加载中' : musicOn.value ? '配乐' : '开启配乐')
+let score: Score | undefined
 const second = ref(0)
 const playbackLabel = computed(() => playing.value ? '暂停' : second.value === duration ? '重播' : '播放')
 const drive = createDrive()
@@ -116,6 +122,10 @@ function play(active = true) {
   scene?.play(active)
   playing.value = active
 }
+function playFromGesture() {
+  if (!playing.value) score?.resume()
+  play(!playing.value)
+}
 function beginDrag(event: PointerEvent) {
   if (!event.isPrimary || event.button !== 0) return
   resumeAfterDrag = playing.value
@@ -144,12 +154,14 @@ function handleKey(event: KeyboardEvent) {
       viewButton.value?.focus()
     } else if (hidden.value) toggleUI()
     else if (view.value !== 'film') setView('film')
+  } else if (event.key.toLowerCase() === 'm') {
+    score?.toggle()
   } else if (event.key.toLowerCase() === 'h') {
     toggleUI()
   } else if (event.code === 'Space' && view.value === 'film' &&
              !(event.target instanceof HTMLButtonElement && event.target.matches(':focus-visible'))) {
     event.preventDefault()
-    play(!playing.value)
+    playFromGesture()
   }
 }
 function onMotionChange() {
@@ -169,14 +181,16 @@ declare global {
 }
 defineExpose(controller)
 onMounted(() => {
-  scene = mountScene(viewport.value!, drive, (next, time, active) => {
+  score = createScore(duration, status => { music.value = status })
+  scene = mountScene(viewport.value!, drive, (next, time, active, ended) => {
     if (pose.value.opening !== next.opening || pose.value.power !== next.power ||
         pose.value.tiltX !== next.tiltX || pose.value.tiltZ !== next.tiltZ) pose.value = next
     if (view.value === 'film') {
       if (time !== playhead) syncTime(time)
       playing.value = active
+      if (ended) view.value = 'voyage'
     }
-  })
+  }, score)
   syncTime(playhead)
   play(!reducedMotion.matches)
   reducedMotion.addEventListener('change', onMotionChange)
@@ -190,6 +204,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKey)
   reducedMotion.removeEventListener('change', onMotionChange)
   scene?.dispose()
+  score?.dispose()
 })
 </script>
 
@@ -200,11 +215,20 @@ onBeforeUnmount(() => {
       @click="hidden && toggleUI()"></div>
     <div class="interface">
       <h1 ref="title" v-show="view === 'film' && second < 5" class="opening">
-        流浪地球
+        <strong>流浪地球</strong>
         <span lang="en">THE WANDERING EARTH</span>
       </h1>
 
       <header>
+        <button class="music" :aria-pressed="musicOn" aria-keyshortcuts="M" aria-label="背景配乐"
+          :title="(musicOn ? '关闭配乐' : musicLabel) + ' (M)'" @click="score?.toggle()">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 9h4l5-4v14l-5-4H3Z"/>
+            <path v-if="musicOn" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>
+            <path v-else d="m16 9 6 6m0-6-6 6"/>
+          </svg>
+          {{ musicLabel }}
+        </button>
         <nav ref="selector" aria-label="选择视角">
           <button ref="viewButton" class="choose-view" aria-controls="views" :aria-expanded="menu" @click="menu = !menu">
             {{ views[view] }}
@@ -224,7 +248,7 @@ onBeforeUnmount(() => {
       </header>
 
       <section v-show="view === 'film'" class="transport" aria-label="影片播放">
-        <button class="play" :aria-label="playbackLabel" :title="playbackLabel + ' (空格)'" aria-keyshortcuts="Space" @click="play(!playing)">
+        <button class="play" :aria-label="playbackLabel" :title="playbackLabel + ' (空格)'" aria-keyshortcuts="Space" @click="playFromGesture">
           <svg v-if="playing" viewBox="0 0 24 24" aria-hidden="true"><path stroke-width="3" d="M7 4v16m10-16v16"/></svg>
           <svg v-else-if="second === duration" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 10a8.5 8.5 0 1 1 .6 6M3 4v6h6"/></svg>
           <svg v-else viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" stroke="none" d="M6 3v18l15-9Z"/></svg>
