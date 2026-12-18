@@ -12,7 +12,15 @@ const selector = ref<HTMLElement>()
 const viewButton = ref<HTMLButtonElement>()
 const timeline = ref<HTMLInputElement>()
 const title = ref<HTMLElement>()
-const menu = ref(false)
+const menu = ref<'' | 'view' | 'score'>('')
+const scoreButton = ref<HTMLButtonElement>()
+const scorePicker = ref<HTMLInputElement>()
+const themes = import.meta.glob('../../assets/ost/流浪地球主题音乐.{flac,mp3,m4a,wav,ogg}', { eager: true, as: 'url' })
+const themeUrl: string | undefined = import.meta.env.VITE_MAIN_THEME_URL || Object.values(themes)[0]
+const defaultTrack = themeUrl ? '阿鲲 · 流浪地球主题音乐' : '南极航线'
+const track = ref('')
+const changing = ref(false)
+const musicNotice = ref('')
 const hidden = ref(false)
 const playing = ref(false)
 const music = ref<ScoreStatus>('blocked')
@@ -32,7 +40,7 @@ let resumeAfterDrag = false
 
 function setView(next: View) {
   if (!Object.hasOwn(views, next)) throw new RangeError('Unknown camera view')
-  menu.value = false
+  menu.value = ''
   view.value = next
   scene?.setView(next)
 }
@@ -140,18 +148,39 @@ function endDrag() {
   resumeAfterDrag = false
 }
 function toggleUI() {
-  menu.value = false
+  menu.value = ''
   hidden.value = !hidden.value
 }
 function dismissMenu(event: Event) {
-  if (!selector.value?.contains(event.target as Node)) menu.value = false
+  if (!selector.value?.contains(event.target as Node)) menu.value = ''
+}
+async function selectTrack(file: File | null) {
+  if (!score || changing.value) return
+  changing.value = true
+  musicNotice.value = ''
+  const { ok, notice } = await score.select(file)
+  changing.value = false
+  if (!scene) return
+  musicNotice.value = notice
+  if (!ok) return
+  if (!notice) menu.value = ''
+  seek(0)
+  play()
+  if (!notice) scoreButton.value?.focus()
+}
+function pickTrack(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) void selectTrack(file)
 }
 function handleKey(event: KeyboardEvent) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.repeat || event.isComposing) return
   if (event.key === 'Escape') {
     if (menu.value) {
-      menu.value = false
-      viewButton.value?.focus()
+      const button = menu.value === 'score' ? scoreButton : viewButton
+      menu.value = ''
+      button.value?.focus()
     } else if (hidden.value) toggleUI()
     else if (view.value !== 'film') setView('film')
   } else if (event.key.toLowerCase() === 'm') {
@@ -181,7 +210,10 @@ declare global {
 }
 defineExpose(controller)
 onMounted(() => {
-  score = createScore(duration, status => { music.value = status })
+  score = createScore(duration, (status,name) => {
+    music.value = status
+    track.value = name
+  }, themeUrl)
   scene = mountScene(viewport.value!, drive, (next, time, active, ended) => {
     if (pose.value.opening !== next.opening || pose.value.power !== next.power ||
         pose.value.tiltX !== next.tiltX || pose.value.tiltZ !== next.tiltZ) pose.value = next
@@ -219,22 +251,36 @@ onBeforeUnmount(() => {
         <span lang="en">THE WANDERING EARTH</span>
       </h1>
 
-      <header>
-        <button class="music" :aria-pressed="musicOn" aria-keyshortcuts="M" aria-label="背景配乐"
-          :title="(musicOn ? '关闭配乐' : musicLabel) + ' (M)'" @click="score?.toggle()">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M3 9h4l5-4v14l-5-4H3Z"/>
-            <path v-if="musicOn" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>
-            <path v-else d="m16 9 6 6m0-6-6 6"/>
-          </svg>
-          {{ musicLabel }}
-        </button>
-        <nav ref="selector" aria-label="选择视角">
-          <button ref="viewButton" class="choose-view" aria-controls="views" :aria-expanded="menu" @click="menu = !menu">
+      <header ref="selector">
+        <div class="sound">
+          <button class="music" :aria-pressed="musicOn" aria-keyshortcuts="M" aria-label="背景配乐"
+            :title="(musicOn ? '关闭配乐' : musicLabel) + ' (M)'" @click="score?.toggle()">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M3 9h4l5-4v14l-5-4H3Z"/>
+              <path v-if="musicOn" d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9 9 0 0 1 0 13"/>
+              <path v-else d="m16 9 6 6m0-6-6 6"/>
+            </svg>
+            {{ musicLabel }}
+          </button>
+          <button ref="scoreButton" class="choose-score" title="更换配乐" aria-label="更换配乐"
+            aria-controls="score-menu" :aria-expanded="menu === 'score'"
+            @click="menu = menu === 'score' ? '' : 'score'">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
+          </button>
+          <input ref="scorePicker" type="file" accept="audio/*,.flac,.mp3,.wav,.m4a,.ogg" hidden @change="pickTrack">
+          <div id="score-menu" v-show="menu === 'score'" :aria-busy="changing">
+            <span :title="track || defaultTrack">{{ track || defaultTrack }}</span>
+            <button :disabled="changing" @click="scorePicker?.click()">选择本地配乐并重播</button>
+            <button v-if="track" :disabled="changing" @click="selectTrack(null)">恢复默认配乐</button>
+            <p role="status">{{ changing ? '正在分析重音…' : musicNotice || '至少 32 秒，自动卡点。仅保存在此浏览器。' }}</p>
+          </div>
+        </div>
+        <nav aria-label="选择视角">
+          <button ref="viewButton" class="choose-view" aria-controls="views" :aria-expanded="menu === 'view'" @click="menu = menu === 'view' ? '' : 'view'">
             {{ views[view] }}
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 9 7 7 7-7"/></svg>
           </button>
-          <div v-show="menu" id="views">
+          <div v-show="menu === 'view'" id="views">
             <button v-for="(label, id) in views" :key="id" :aria-pressed="view === id"
               @click="setView(id); viewButton?.focus()">{{ label }}</button>
           </div>

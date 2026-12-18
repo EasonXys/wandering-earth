@@ -38,13 +38,10 @@ export function solveNozzle(opening: number) {
 export function nozzleAxis(x: number, z: number, axis = new Vector3()) {
   return axis.set(Math.tan(MathUtils.degToRad(x)), 1, Math.tan(MathUtils.degToRad(z))).normalize()
 }
-// Map two-axis trim in the focus station's installed frame into fleet space.
-// +Z is aft, the reaction force is along -Z. The 12° lowest thrust ring
-// keeps even a full diagonal trim (11.24°) clear of the ground.
-export function exhaustAxis(x: number, z: number, longitude: number, out = new Vector3()) {
-  nozzleAxis(x,z,out)
-  const c = Math.cos(longitude), s = Math.sin(longitude)
-  return out.set(c*out.z-s*out.x, s*out.z+c*out.x, out.y)
+// Local Y is the surface normal. Aft projects onto -Z with magnitude
+// cos(latitude). Square it to keep the upper rings nearly upright.
+export function mountPitch(latitude: number) {
+  return -MathUtils.degToRad(18) * Math.cos(MathUtils.degToRad(latitude)) ** 2
 }
 
 export type EnginePose = ReturnType<typeof solveNozzle> & {

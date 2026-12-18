@@ -1,7 +1,7 @@
 import * as T from 'three'
 import { solveNozzle } from './kinematics'
 import { north } from './cosmos'
-import { stationRings, RADIUS, focusLongitude as longitude } from '../../constants'
+import { focusRing, RADIUS, focusLongitude as longitude } from '../../constants'
 
 export const duration = 32
 const mix = T.MathUtils.lerp
@@ -10,7 +10,7 @@ const origin = new T.Vector3()
 // The target is a real station on the 45° ring. A moving observer lets
 // Earth overtake it, descending from the forward ice cap towards the aft
 // engine field along a meridian. In the station frame -Z points aft.
-const [latitude, , siteScale] = stationRings[7]
+const [latitude, , siteScale] = focusRing
 const equator = new T.Vector3(Math.cos(longitude),Math.sin(longitude),0)
   .applyQuaternion(new T.Quaternion().setFromUnitVectors(new T.Vector3(0,0,1),north))
 const tangent = new T.Vector3()
@@ -32,9 +32,9 @@ function approach(camera:T.PerspectiveCamera, t:number) {
   const f = (t-12.5)/3.5
   const r = (26.2 - 21.7*f + 1.4*f*f)*mix(Math.max(1, .83/aspect),1,smooth(f,.17,1))
   const a = .04 + 1.055 * smooth(f,.16,1.13)
-  const y = .94 + 15.8 * Math.pow(1-f,2.8) + 3.38 * smooth(f,.51,1.)
+  const y = .94 + 15.8 * Math.pow(1-f,2.8) + 3.16 * smooth(f,.51,1.)
   camera.position.set(r*Math.sin(a), y, r*Math.cos(a))
-  camera.lookAt(0,2.41+2.01*smooth(f,.38,1.),0)
+  camera.lookAt(0,2.16+1.83*smooth(f,.38,1.),0)
   camera.fov = 57 - 13 * smooth(f,.45,1.)
   camera.rotateZ(-.048 * Math.sin(Math.PI*f))
 }
@@ -90,8 +90,8 @@ export function flight(camera: T.PerspectiveCamera, t: number, outer = false) {
     const f = (t - 16) / 2.9
     const a = 1.043 + .60 * f
     const r = 5.90 - 1.18 * smooth(f,0,.9)
-    camera.position.set(r * Math.sin(a), 4.32 + 1.22 * f, r * Math.cos(a))
-    camera.lookAt(0, 4.42, -.29*f)
+    camera.position.set(r * Math.sin(a), 4.10 + 1.38 * f, r * Math.cos(a))
+    camera.lookAt(0, 3.99, -.062*f)
     camera.fov = 44 - 6*smooth(f,0,.8)
     bank = .06 * Math.sin(Math.PI*f)
   } else if (t < 20.85) {
@@ -99,8 +99,8 @@ export function flight(camera: T.PerspectiveCamera, t: number, outer = false) {
     const f = (t - 18.9) / 1.95
     const a = 1.643 + .48 * f
     const r = 4.72 + 3.88 * smooth(f,0,1)
-    camera.position.set(Math.sin(a)*r, 5.54+2.90*smooth(f,0,1), Math.cos(a)*r)
-    camera.lookAt(0, 4.42+.22*f, -.29)
+    camera.position.set(Math.sin(a)*r, 5.48+3.88*smooth(f,0,1), Math.cos(a)*r)
+    camera.lookAt(0, 3.99+.22*f, -.062)
     camera.fov = 38+12*smooth(f,0,1)
     bank = .085 * Math.sin(f*Math.PI)
   } else if (site) {
@@ -108,10 +108,10 @@ export function flight(camera: T.PerspectiveCamera, t: number, outer = false) {
     const a = 1.32 - .51 * f
     const r = (8.2 + 10 * (1 - (1 - f) ** 2)) * Math.max(1, .83 / aspect)
     camera.position.set(r * Math.sin(a), mix(1.43, 2.4, f), r * Math.cos(a))
-    camera.lookAt(0, mix(4.1, 2.75, f), 0)
+    camera.lookAt(0, mix(3.71, 2.6, f), 0)
     camera.fov = 43
     offsetX = portrait ? 0 : .082 * f
-    bank = .075 * (1 - f)
+    bank = .012 * (1 - f)
   } else {
     const f = (t - 24) / 8
     const r = mix(54, 151, 1 - (1 - f) ** 3) * Math.max(1, 1.12 / aspect)
@@ -131,7 +131,9 @@ export function flight(camera: T.PerspectiveCamera, t: number, outer = false) {
   // One continuous cruise-to-boost command, independent of camera cuts.
   const opening = .31 + .61 * smooth(t, 16.23, 20.84)
   const power = .48 + .44 * smooth(t, 17.65, 21.62)
-  const tiltX = 7.5 * smooth(t,16.7,20.24) - 7.5 * smooth(t,20.95,23.9)
-  const tiltZ = -6 * smooth(t,17.4,20.8) + 6 * smooth(t,21.3,24)
+  // A small trim correction on top of the installed pitch. Even the
+  // lowest propulsion ring stays within 19° of its local vertical.
+  const tiltX = 1.45 * (smooth(t,16.7,20.24) - smooth(t,20.95,23.9))
+  const tiltZ = -1.1 * (smooth(t,17.4,20.8) - smooth(t,21.3,24))
   return { site, pose: { opening, power, tiltX, tiltZ, ...solveNozzle(opening) } }
 }

@@ -1,13 +1,13 @@
 import * as T from 'three'
 import { addStation } from './infrastructure'
 import { Assembly } from './fabrication'
-import { nozzle as n, nozzleAxis, solveNozzle, type EnginePose } from './kinematics'
+import { nozzle as n, nozzleAxis, mountPitch, solveNozzle, type EnginePose } from './kinematics'
+import { focusRing } from '../../constants'
 
 const graphite = 0x263039, joint = 0x111920, steel = 0x55626a, alloy = 0x879395
 const ceramic = 0x98a3a2, oxide = 0x7e4939, brass = 0x795f4c, chrome = 0xb3c3cb
 const cyan = 0x81c5eb, amber = 0xffbe7f
-export const bearingHeight = 3.86
-const inclination = -Math.PI / 4
+export const bearingHeight = 3.34
 
 function foundation(group: T.Group, metal: T.Material, lamps: T.Material) {
   const frame = new Assembly(), light = new Assembly()
@@ -56,12 +56,11 @@ function foundation(group: T.Group, metal: T.Material, lamps: T.Material) {
   ports.build(group, lamps, 112)
 }
 
-// The 45° station's aft meridian points along local -Z. The deck stays
-// horizontal; a fixed elbow carries the load to the inclined ball seat.
+// A short, ribbed adapter between the level deck and the ball seat.
 function thrustMount(group: T.Group, metal: T.Material, lamps: T.Material) {
   const mount = new T.Group()
   mount.position.y = bearingHeight
-  mount.rotation.x = inclination
+  mount.rotation.x = mountPitch(focusRing[0])
   group.add(mount)
 
   const flange = new Assembly(), lights = new Assembly()
@@ -125,6 +124,41 @@ function thrustMount(group: T.Group, metal: T.Material, lamps: T.Material) {
   frame.build(group,metal)
   markers.build(group,lamps)
   return mount
+}
+
+// The protective bellows bridges the fixed flange and the moving rim.
+// Each pleat follows the travel of its two ends at that azimuth.
+function bellows(mount: T.Group, metal: T.Material) {
+  const rows = 24, sectors = 96
+  const shell = new T.CylinderGeometry(1,1,1,sectors,rows,true)
+  const { position, uv } = shell.attributes
+  const colors = new T.BufferAttribute(new Float32Array(position.count*3),3)
+  const base = new T.Vector3(), lip = new T.Vector3()
+  const previous = new T.Quaternion(0,0,0,0)
+  for (let i=0; i<position.count; i++) {
+    const edge = Math.round(uv.getY(i)*rows) % 4 === 2
+    const color = new T.Color(edge ? steel : joint)
+    colors.setXYZ(i,color.r,color.g,color.b)
+  }
+  shell.setAttribute('color',colors)
+  const seal = new T.Mesh(shell,metal)
+  seal.castShadow = seal.receiveShadow = true
+  mount.add(seal)
+  return (rotation: T.Quaternion) => {
+    if (previous.equals(rotation)) return
+    previous.copy(rotation)
+    for (let i=0; i<position.count; i++) {
+      const a = uv.getX(i)*Math.PI*2, f = uv.getY(i)
+      const r = 1.46 + .042*(1-Math.cos(12*Math.PI*f))
+      base.set(r*Math.sin(a),-.494,r*Math.cos(a))
+      lip.set(base.x,-.017,base.z).applyQuaternion(rotation)
+      base.lerp(lip,f)
+      position.setXYZ(i,base.x,base.y,base.z)
+    }
+    position.needsUpdate = true
+    shell.computeVertexNormals()
+    shell.computeBoundingSphere()
+  }
 }
 
 function crown(group: T.Group, metal: T.Material, lamps: T.Material) {
@@ -252,6 +286,7 @@ export function createEngine() {
   pivot.add(moving)
   mount.add(pivot)
   const up = new T.Vector3(0,1,0), axis = new T.Vector3()
+  const flex = bellows(mount,metal)
   const move = crown(moving, metal, lamps)
   const core = new T.Mesh(new T.CircleGeometry(1.09, 96), new T.ShaderMaterial({
     uniforms: { power: {value:0} },
@@ -306,6 +341,7 @@ export function createEngine() {
     group, moving,
     update(pose: EnginePose) {
       pivot.quaternion.setFromUnitVectors(up, nozzleAxis(pose.tiltX,pose.tiltZ,axis))
+      flex(pivot.quaternion)
       move(pose)
       core.material.uniforms.power.value = pose.power
       channel.visible = pose.power > 0

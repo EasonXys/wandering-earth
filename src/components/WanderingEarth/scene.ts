@@ -176,7 +176,7 @@ export function frameView(camera: T.PerspectiveCamera, view: View, target: T.Vec
   const distance = orbit ? 142 : close ? 7.65 : 21.45
   // Keep the whole base inside the short viewport axis on narrow screens.
   const factor = Math.max(1, (orbit ? 1 : 1.53) / camera.aspect)
-  target.set(0, orbit ? 0 : close ? 4.2 : 1.95, 0)
+  target.set(0, orbit ? 0 : close ? 3.94 : 1.85, 0)
   camera.fov = orbit ? 45 : 36
   camera.far = orbit ? Math.max(640, distance * factor + 400) : 240
   if (orbit) camera.position.set(-26, 2, 100)

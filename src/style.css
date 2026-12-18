@@ -103,7 +103,23 @@ header, .restore {
   right: calc(var(--edge) - 12px);
 }
 header { display: flex; align-items: center; gap: 16px; }
-.music { gap: 7px; min-width: 92px; justify-content: flex-end; }
+.sound { position: relative; display: flex; align-items: center; }
+.music { gap: 7px; justify-content: flex-end; }
+.choose-score { width: 32px; }
+#score-menu {
+  left: -14px;
+  width: min(236px, 90vw);
+  padding: 15px 18px;
+}
+#score-menu span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--gold);
+  font-size: 13px;
+}
+#score-menu p { margin: 3px 0 0; color: var(--ash); font-size: 12px; line-height: 1.65; }
 .music[aria-pressed=true] svg { color: var(--gold); }
 nav { position: relative; }
 .choose-view {
@@ -111,18 +127,17 @@ nav { position: relative; }
   letter-spacing: .17em;
   padding: 0 8px;
 }
-.choose-view svg { width: 15px; transition: transform .25s; }
-.choose-view[aria-expanded=true] svg { transform: rotate(180deg); }
-#views {
+.choose-view svg, .choose-score svg { width: 15px; transition: transform .25s; }
+header button[aria-expanded=true] svg { transform: rotate(180deg); }
+#views, #score-menu {
   position: absolute;
   top: 100%;
-  right: 0;
-  padding: 6px 0;
   border-block: 1px solid #e1bd824d;
   background: #03060aed;
   pointer-events: auto;
   z-index: 2;
 }
+#views { right: 0; padding: 6px 0; }
 #views button {
   color: var(--ash);
   display: flex;
@@ -312,6 +327,9 @@ small { font-size: 11px; }
 }
 @media (max-width: 480px) {
   .total { display: none; }
+  .music { font-size: 12px; gap: 4px; }
+  .choose-score { width: 28px; }
+  #score-menu { position: fixed; left: auto; right: var(--edge); top: calc(var(--top) + 44px); }
   .transport time { order: 2; font-size: 11px; }
   .opening span { letter-spacing: .33em; text-indent: .33em; }
 }

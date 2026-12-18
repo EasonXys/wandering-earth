@@ -10,3 +10,5 @@ export const stationRings = [
   [38, 64, .055], [45, 56, .063], [52, 48, .061], [59, 40, .065],
   [66, 32, .064], [74, 20, .063], [82, 10, .058], [90, 1, .082],
 ] as const
+
+export const focusRing = stationRings[7]

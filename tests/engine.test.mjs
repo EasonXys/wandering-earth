@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Vector3 } from 'three'
-import { focusLongitude, stationRings } from '../src/constants.ts'
-import { createDrive, nozzle, nozzleAxis, exhaustAxis, solveNozzle } from '../src/components/WanderingEarth/kinematics.ts'
+import { focusRing, stationRings } from '../src/constants.ts'
+import { createDrive, nozzle, nozzleAxis, mountPitch, solveNozzle } from '../src/components/WanderingEarth/kinematics.ts'
 
 test('the actuator stays engaged and adjacent flaps clear each other throughout travel', () => {
   let lastRadius = 0
@@ -105,32 +105,41 @@ test('film handoff keeps the final pose and cancels any previous actuator motion
   assert.ok(drive.update(1 / 60).tiltX > finalPose.tiltX)
 })
 
-test('propulsion is aft in cruise and clears the horizon through full two-axis trim', () => {
-  const toRad = Math.PI / 180
-  const [steering, propulsion] = stationRings.reduce((counts,[latitude,count]) => {
-    counts[latitude <= 0 ? 0 : 1] += count
-    return counts
-  }, [0,0])
-  assert.deepEqual([steering,propulsion], [192,583])
-  const aft = new Vector3(0,0,1)
-  for (const x of [-8,0,8]) for (const z of [-8,0,8]) {
-    const jet = exhaustAxis(x,z,focusLongitude)
-    if (!x && !z) assert.ok(jet.distanceTo(aft) < 1e-12)
-    for (const [row,[latitude,count]] of stationRings.entries()) {
-      if (latitude <= 0) continue
-      const lat = latitude * toRad
-      for (let i=0;i<count;i++) {
-        const a = 2 * Math.PI * (i + .5*(row%2)) / count
-        const up = new Vector3(Math.cos(lat)*Math.cos(a),Math.cos(lat)*Math.sin(a),Math.sin(lat))
-        assert.ok(jet.dot(up)>0)
-        if (latitude===45 && i===29) {
-          const east = new Vector3(-Math.sin(a), Math.cos(a), 0)
-          const south = new Vector3().crossVectors(east,up)
-          const axis = nozzleAxis(x,z).applyAxisAngle(new Vector3(1,0,0),-Math.PI/4)
-          const local = new Vector3(jet.dot(east),jet.dot(up),jet.dot(south))
-          assert.ok(local.distanceTo(axis) < 1e-12)
-        }
-      }
+test('propulsion follows each local normal with a small aft bias and a balanced net thrust', () => {
+  const rad = Math.PI / 180
+  const aft = new Vector3(0,0,1), total = new Vector3()
+  let steering = 0, propulsion = 0
+  let previousPitch = Infinity
+  for (const [row,[latitude,count]] of stationRings.entries()) {
+    if (latitude <= 0) { steering += count; continue }
+    propulsion += count
+    const pitch = mountPitch(latitude)
+    const lat = latitude * rad
+    assert.ok(Math.abs(pitch) < previousPitch)
+    previousPitch = Math.abs(pitch)
+    for (let i = 0; i < count; i++) {
+      const lon = 2*Math.PI*(i + .5*(row%2))/count
+      const up = new Vector3(Math.cos(lat)*Math.cos(lon),Math.cos(lat)*Math.sin(lon),Math.sin(lat))
+      const east = new Vector3(-Math.sin(lon),Math.cos(lon),0)
+      const jet = up.clone().applyAxisAngle(east,pitch)
+      assert.ok(jet.angleTo(up) <= 17.23*rad)
+      if (latitude < 90) assert.ok(jet.dot(aft) > up.dot(aft))
+      total.add(jet)
+    }
+  }
+  assert.deepEqual([steering,propulsion],[192,583])
+  assert.ok(total.normalize().distanceTo(aft) < 1e-12)
+  assert.ok(Math.abs(mountPitch(focusRing[0])/rad + 9) < .001)
+})
+
+test('the film stays within 19 degrees and the joystick retains its full range', () => {
+  const rad = Math.PI/180
+  const east = new Vector3(1,0,0)
+  for (const [latitude] of stationRings) {
+    if (latitude <= 0) continue
+    for (const [x,z,limit] of [[1.45,-1.1,19],[-8,-8,29],[8,-8,29],[8,8,29],[-8,8,29]]) {
+      const jet = nozzleAxis(x,z).applyAxisAngle(east,mountPitch(latitude))
+      assert.ok(Math.acos(jet.y) < limit*rad)
     }
   }
 })
