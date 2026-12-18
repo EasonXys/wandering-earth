@@ -1,18 +1,17 @@
-import scoreUrl from '@/assets/score.flac?url'
-import { matchScore, type CueMap } from './cues'
+import scoreUrl from '@/assets/space-elevator.mp3?url'
+import { matchScore, spaceElevator } from './cues'
 import { localScore } from './localScore'
 
 export type ScoreStatus = 'off' | 'blocked' | 'loading' | 'on' | 'error'
 export type Score = ReturnType<typeof createScore>
 
-// Keep one source across the film-to-voyage cut. The original composition
-// loops its second half; an imported score continues to the end, then repeats.
+// A single source plays through the cut to voyage and loops the full track.
 export function createScore(duration: number, notify: (state: ScoreStatus, fileName: string) => void,
   themeUrl?: string) {
   const request = new AbortController()
   let context: AudioContext | undefined
   let buffer: AudioBuffer | undefined
-  let cues: CueMap | undefined
+  let cues = spaceElevator
   let fileName = ''
   let voice: { source: AudioBufferSourceNode, volume: GainNode, zero: number, cruise: boolean } | undefined
   let wanted = true, failed = false, loading = false
@@ -24,8 +23,7 @@ export function createScore(duration: number, notify: (state: ScoreStatus, fileN
     voice = undefined
     const now = context.currentTime
     if (cruise) {
-      const length = source.loopEnd - source.loopStart
-      cruisePosition = source.loopStart + (now - zero - source.loopStart) % length
+      cruisePosition = (now - zero) % source.loopEnd
     }
     volume.gain.cancelScheduledValues(now)
     volume.gain.setTargetAtTime(0, now, .004)
@@ -43,17 +41,16 @@ export function createScore(duration: number, notify: (state: ScoreStatus, fileN
     const response = await fetch(themeUrl || scoreUrl, { signal: request.signal })
     if (!response.ok) throw new Error('Score download failed')
     const decoded = await ctx.decodeAudioData(await response.arrayBuffer())
-    const minimum = themeUrl ? duration : 2 * duration - .001
-    if (decoded.duration < minimum) throw new Error('Incomplete score')
+    if (decoded.duration < duration) throw new Error('Incomplete score')
     return decoded
   }
 
   function install(decoded: AudioBuffer, file?: File | null) {
     stop()
     buffer = decoded
-    cues = file || themeUrl ? matchScore(decoded, duration) : undefined
+    cues = file || themeUrl ? matchScore(decoded, duration) : spaceElevator
     fileName = file?.name || ''
-    cruisePosition = cues ? (cues.offset + duration) % decoded.duration : duration
+    cruisePosition = (cues.offset + duration) % decoded.duration
     failed = false
   }
 
@@ -126,12 +123,14 @@ export function createScore(duration: number, notify: (state: ScoreStatus, fileN
     const now = context.currentTime
     source.buffer = buffer
     source.loop = true
-    source.loopStart = cues ? 0 : duration
-    source.loopEnd = cues ? buffer.duration : duration * 2
+    source.loopStart = 0
+    source.loopEnd = buffer.duration
     source.connect(volume)
     volume.connect(context.destination)
     volume.gain.setValueAtTime(0, now)
-    volume.gain.linearRampToValueAtTime(.85, now + (cues && offset === cues.offset ? .24 : .012))
+    // The bundled MP3 measures -9.4 LUFS. Preserve its dynamics at ~-16 LUFS.
+    const gain = cues === spaceElevator ? .47 : .85
+    volume.gain.linearRampToValueAtTime(gain, now + (offset === cues.offset ? .24 : .012))
     source.onended = () => { source.disconnect(); volume.disconnect() }
     source.start(now, offset)
     voice = { source, volume, zero: now - offset, cruise: false }
@@ -159,13 +158,13 @@ export function createScore(duration: number, notify: (state: ScoreStatus, fileN
     },
     filmTime(seconds: number) {
       if (away) return seconds
-      start(cues ? cues.offset + cues.elapsed(seconds) : seconds)
+      start(cues.offset + cues.elapsed(seconds))
       if (!voice || !context) return undefined
       // Sample the output clock instead of accumulating requestAnimationFrame
       // deltas. A delayed frame skips to the correct musical beat.
       const audible = context.currentTime - (context.outputLatency || 0)
       const position = audible - voice.zero
-      return Math.max(seconds, cues ? cues.filmTime(position - cues.offset) : position)
+      return Math.max(seconds, cues.filmTime(position - cues.offset))
     },
     voyage() {
       start(cruisePosition)

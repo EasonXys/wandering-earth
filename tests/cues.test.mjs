@@ -1,6 +1,22 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { matchScore } from '../src/components/WanderingEarth/cues.ts'
+import { matchScore, spaceElevator } from '../src/components/WanderingEarth/cues.ts'
+
+test('Space Elevator plays from the opening and reaches the unbroken voyage at 32 s', () => {
+  const { offset, filmTime, elapsed } = spaceElevator
+  assert.equal(offset, 0)
+  for (const [edit, music] of [[0,0], [12.95,12.765], [16,15.73], [18.9,19.045],
+    [20.85,21.315], [24,24.105], [32,32], [60,60]]) {
+    assert.equal(filmTime(music),edit)
+    assert.equal(elapsed(edit),music)
+  }
+  for (let f=1; f<=1920; f++) {
+    const t = f/60
+    assert.ok(Math.abs(filmTime(elapsed(t)) - t) < 1e-10)
+    const rate = (filmTime(t) - filmTime(t-1/60)) * 60
+    assert.ok(rate > .85 && rate < 1.14)
+  }
+})
 
 function recording(duration, hits = [], tone = 0, sampleRate = 8000) {
   const length = Math.round(sampleRate * duration)

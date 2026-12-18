@@ -17,7 +17,7 @@ const scoreButton = ref<HTMLButtonElement>()
 const scorePicker = ref<HTMLInputElement>()
 const themes = import.meta.glob('../../assets/ost/流浪地球主题音乐.{flac,mp3,m4a,wav,ogg}', { eager: true, as: 'url' })
 const themeUrl: string | undefined = import.meta.env.VITE_MAIN_THEME_URL || Object.values(themes)[0]
-const defaultTrack = themeUrl ? '阿鲲 · 流浪地球主题音乐' : '南极航线'
+const defaultTrack = themeUrl ? '自定义配乐' : '阿鲲 · 太空电梯'
 const track = ref('')
 const changing = ref(false)
 const musicNotice = ref('')
@@ -26,7 +26,8 @@ const playing = ref(false)
 const music = ref<ScoreStatus>('blocked')
 const musicOn = computed(() => music.value === 'on' || music.value === 'loading')
 const musicLabel = computed(() => music.value === 'error' ? '重试配乐'
-  : music.value === 'loading' ? '配乐加载中' : musicOn.value ? '配乐' : '开启配乐')
+  : music.value === 'loading' ? '配乐加载中' : !musicOn.value ? '开启配乐'
+  : track.value || themeUrl ? '配乐' : '太空电梯')
 let score: Score | undefined
 const second = ref(0)
 const playbackLabel = computed(() => playing.value ? '暂停' : second.value === duration ? '重播' : '播放')

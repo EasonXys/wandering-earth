@@ -59,6 +59,16 @@ function interpolate(from: number[], to: number[]) {
   }
 }
 
+// Measured attacks in the bundled recording. Keep the opening swell and
+// the first downbeat of the full ensemble. Only the camera changes speed.
+const edit = [0, 3, 6.35, 8, 12.07, 12.95, 16, 18.9, 20.85, 24, 32]
+const track = [0, 2.995, 6.41, 7.875, 11.895, 12.765, 15.73, 19.045, 21.315, 24.105, 32]
+export const spaceElevator: CueMap = {
+  offset: 0,
+  filmTime: interpolate(track, edit),
+  elapsed: interpolate(edit, track),
+}
+
 export function matchScore(buffer: Recording, duration: number): CueMap {
   const film = [0, 12.07, 16, 18.9, 20.85, 24, duration]
   // Limit adjacent shifts to keep camera speed within 11% of the edit.
