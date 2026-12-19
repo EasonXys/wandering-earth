@@ -1,11 +1,13 @@
 import * as T from 'three'
+import { addSteering, steering } from './steering'
+import { crown } from './crown'
 import { addStation } from './infrastructure'
 import { Assembly } from './fabrication'
-import { nozzle as n, nozzleAxis, mountPitch, solveNozzle, type EnginePose } from './kinematics'
+import { nozzle as n, nozzleAxis, mountPitch, type EnginePose } from './kinematics'
 import { focusRing } from '../../constants'
 
 const graphite = 0x263039, joint = 0x111920, steel = 0x55626a, alloy = 0x879395
-const ceramic = 0x98a3a2, oxide = 0x7e4939, brass = 0x795f4c, chrome = 0xb3c3cb
+const oxide = 0x7e4939, brass = 0x795f4c, chrome = 0xb3c3cb
 const cyan = 0x81c5eb, amber = 0xffbe7f
 export const bearingHeight = 3.34
 
@@ -121,6 +123,25 @@ function thrustMount(group: T.Group, metal: T.Material, lamps: T.Material) {
       frame.box(steel,.25,.205,.25,...foot,.022)
     }
   }
+  // Transfer the inclined actuator loads down to level footings. The
+  // height of the seven saddles changes with their azimuth on the deck.
+  for (let i=0;i<steering.count;i++) {
+    const yaw = steering.phase + 2*Math.PI*i/steering.count
+    const foot = (x: number,z: number,h: number): Point =>
+      new T.Vector3(x,h,z).applyAxisAngle(T.Object3D.DEFAULT_UP,yaw).toArray()
+    const saddle = (x: number,z: number): Point =>
+      new T.Vector3(x,-1.49,z).applyAxisAngle(T.Object3D.DEFAULT_UP,yaw)
+        .applyQuaternion(mount.quaternion).add(mount.position).toArray()
+    for (const side of [-1,1]) {
+      const x = side*.32
+      const top = saddle(x,2.58)
+      frame.span(graphite,foot(x,2.57,1.21),top,.191,.25,.02)
+      frame.span(steel,foot(x,2.92,1.24),top,.075,.107)
+      frame.span(alloy,foot(-x,2.73,1.28),saddle(x,2.69),.039,.038)
+      frame.span(oxide,foot(x,2.32,1.22),saddle(x,2.04),.073)
+    }
+    frame.span(steel,foot(-.49,2.67,1.28),foot(.49,2.67,1.28),.081,.71)
+  }
   frame.build(group,metal)
   markers.build(group,lamps)
   return mount
@@ -161,100 +182,6 @@ function bellows(mount: T.Group, metal: T.Material) {
   }
 }
 
-function crown(group: T.Group, metal: T.Material, lamps: T.Material) {
-  const mount = new Assembly()
-  const light = new Assembly()
-  const pin = (part: Assembly, y: number, r: number, width: number, size: number) => {
-    part.span(joint, [-width, y, r], [width, y, r], size)
-    part.span(alloy, [-width - 0.01, y, r], [width + 0.01, y, r], size * 0.6)
-  }
-  const collar = new Assembly()
-  collar.ring(graphite,1.209,n.swivelHeight-.113,.105,1.0,1.293)
-  collar.ring(alloy,1.362,n.swivelHeight-.047,.049,1.0,1.431)
-  collar.ring(joint,1.108,n.swivelHeight+.077,.197,1.0)
-  collar.ring(steel,1.477,2.358,.049,1.285,1.616)
-  collar.ring(graphite,1.73,2.385,.041,1.295)
-  collar.ring(alloy,1.794,2.401,.032,1.22)
-  collar.ring(steel,1.79,2.42,.065,1.02,1.85)
-  collar.ring(alloy,1.889,2.469,.056,1.04)
-  collar.ring(graphite,1.55,2.60,.21,.99,1.389)
-  collar.ring(steel,1.365,2.72,.08,1.02)
-  collar.ring(joint,1.23,2.799,.11,1.065)
-  collar.build(group,metal)
-  for (const x of [-.101,.101]) {
-    mount.box(steel, .059,.162,.168,x,n.anchorHeight-.024,n.anchorRadius,.017)
-    mount.box(steel,.074,.15,.16,x,n.pivotHeight-.049,n.pivotRadius,.013)
-    mount.tube(brass,.021,[[x,2.49,1.704],[x,2.66,1.56],[x,2.735,1.39],[x,2.78,1.29]])
-  }
-  pin(mount, n.anchorHeight, n.anchorRadius, 0.133, 0.059)
-  pin(mount, n.pivotHeight, n.pivotRadius, 0.15, 0.047)
-  mount.build(group, metal, n.count)
-
-  // Fixed-width, tapered ceramic flaps. A recessed second row bridges the
-  // widening gaps between their edges without stretching the rigid plates.
-  const flap = new Assembly()
-  const seal = new Assembly()
-  const plate = new T.BoxGeometry(1, n.length, 0.092)
-  const vertices = plate.attributes.position
-  for (let i = 0; i < vertices.count; i++) {
-    vertices.setX(i, vertices.getX(i) * (vertices.getY(i) > 0 ? n.tipWidth : 0.443))
-  }
-  plate.computeVertexNormals()
-  flap.add(plate, steel, 0, n.length / 2, 0.046)
-  // Short fluted heat shields, with exposed triangular braces above the
-  // actuator eyes. Rib spacing stays fixed in each flap's own coordinate frame.
-  flap.box(ceramic,.342,.745,.065,0,.538,.108,.014)
-  flap.box(graphite,.338,.352,.026,0,.69,.148,.011)
-  flap.box(alloy,.343,.064,.147,0,.891,.067,.013)
-  for (let i=-3;i<=3;i++) {
-    const x=i*.044
-    flap.box(steel,.014,.759,.018,x,.475,-.006,.004)
-    flap.box(joint,.019,.69,.012,x+.016,.463,-.003)
-    flap.box(alloy,.016,.184,.075,x,.801,.166,.006,-.28)
-    flap.box(joint,.017,.164,.025,x,.238,.135)
-  }
-  for (const side of [-1,1]) {
-    flap.box(steel,.039,.186,.134,side*.084,n.lugHeight,.18,.012)
-    flap.box(alloy,.029,.57,.062,side*.158,.431,.152,.006)
-    flap.span(brass,[side*.127,.049,.12],[side*.127,.359,.12],.015)
-    flap.span(alloy,[side*.164,.744,.219],[0,.59,.227],.018)
-    flap.span(steel,[side*.166,.562,.212],[side*.16,.749,.219],.017)
-    flap.span(steel,[side*.16,.56,.203],[side*.16,.31,.132],.016)
-    light.box(cyan,.01,.043,.012,side*.137,.854,.164)
-  }
-  flap.box(alloy,.347,.022,.06,0,.731,.203,.004)
-  flap.box(steel,.325,.02,.053,0,.6,.209,.004)
-  flap.box(joint,.318,.066,.025,0,.414,.151)
-  pin(flap, n.lugHeight, n.lugOffset, 0.107, 0.056)
-  seal.box(graphite, n.sealWidth, n.length, 0.025, 0, n.length / 2, -0.044)
-  seal.box(brass, 0.064, n.length - 0.08, 0.012, 0, n.length / 2, -0.026)
-  light.box(cyan, 0.313, 0.012, 0.012, 0, 0.894, -0.005)
-  const placeFlaps = flap.build(group, metal, n.count)
-  const placeLights = light.build(group, lamps, n.count)
-  const placeSeals = seal.build(group, metal, n.count, Math.PI / n.count)
-
-  const barrel = new Assembly()
-  const piston = new Assembly()
-  barrel.span(graphite, [0, 0, 0], [0, n.barrelLength, 0], 0.065)
-  barrel.span(alloy, [0, 0.115, 0], [0, 0.465, 0], 0.067)
-  barrel.span(oxide, [0, 0.12, 0], [0, 0.184, 0], 0.069)
-  barrel.span(brass, [0, 0.475, 0], [0, 0.526, 0], 0.076)
-  piston.span(chrome, [0, -n.rodLength, 0], [0, 0, 0], 0.036)
-  piston.span(graphite, [0, -0.091, 0], [0, 0, 0], 0.05)
-  const placeBarrel = barrel.build(group, metal, n.count)
-  const placePiston = piston.build(group, metal, n.count)
-  let lastAngle = NaN
-  return (pose: ReturnType<typeof solveNozzle>) => {
-    if (lastAngle === pose.angle) return
-    lastAngle = pose.angle
-    for (const place of [placeFlaps, placeLights, placeSeals]) {
-      place(n.pivotHeight, n.pivotRadius, pose.angle)
-    }
-    placeBarrel(n.anchorHeight, n.anchorRadius, pose.ramAngle)
-    placePiston(n.anchorHeight, n.anchorRadius, pose.ramAngle, pose.ramLength)
-  }
-}
-
 export function createEngine() {
   const group = new T.Group()
   const metal = new T.MeshStandardMaterial({ vertexColors: true, metalness: 0.46, roughness: 0.68 })
@@ -286,6 +213,7 @@ export function createEngine() {
   pivot.add(moving)
   mount.add(pivot)
   const up = new T.Vector3(0,1,0), axis = new T.Vector3()
+  const steer = addSteering(mount, pivot, metal, lamps)
   const flex = bellows(mount,metal)
   const move = crown(moving, metal, lamps)
   const core = new T.Mesh(new T.CircleGeometry(1.09, 96), new T.ShaderMaterial({
@@ -341,6 +269,7 @@ export function createEngine() {
     group, moving,
     update(pose: EnginePose) {
       pivot.quaternion.setFromUnitVectors(up, nozzleAxis(pose.tiltX,pose.tiltZ,axis))
+      steer()
       flex(pivot.quaternion)
       move(pose)
       core.material.uniforms.power.value = pose.power

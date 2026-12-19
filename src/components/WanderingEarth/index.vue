@@ -226,6 +226,8 @@ onMounted(() => {
   }, score)
   syncTime(playhead)
   play(!reducedMotion.matches)
+  const initialView = new URLSearchParams(window.location.search).get('view')
+  if (initialView === 'engine' || initialView === 'nozzle') setView(initialView)
   reducedMotion.addEventListener('change', onMotionChange)
   window.addEventListener('keydown', handleKey)
   window.planetEngine = controller

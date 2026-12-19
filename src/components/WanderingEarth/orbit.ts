@@ -4,6 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { north } from './cosmos'
 import { createVoyage } from './voyage'
 import { bearingHeight } from './engine'
+import { steering } from './steering'
 import { nozzle, nozzleAxis, mountPitch } from './kinematics'
 import { createEarth, radius } from './earth'
 import type { EnginePose } from './kinematics'
@@ -128,14 +129,16 @@ export function createOrbit(loader: T.TextureLoader) {
   }
   // Simplified radial section for the distant support and articulated crown.
   const crown = new T.LatheGeometry([
-    [2.6,-.09],[2.5,.92],[2.21,1.23],[1.69,1.47],[1.74,1.87],[1.3,2.12],[1.33,2.32],
-    [1.56,2.47],[1.45,2.82],[1,3.77],[.84,3.77],[.74,2.58],
+    [2.6,-.09],[2.5,.92],[2.21,1.23],[1.69,1.47],[1.74,1.87],[1.6,2.12],[1.53,2.32],
+    [1.89,2.47],[1.45,2.82],[1,3.77],[.84,3.77],[.74,2.58],
   ].map(([x,y])=>new T.Vector2(x,y)),12)
   const parts:T.BufferGeometry[]=[crown]
-  for(let i=0;i<7;i++){
-    const a=i*2*Math.PI/7+.13
-    parts.push(new T.BoxGeometry(1.34,.56,5.62).rotateX(.15).translate(0,.61,4.4).rotateY(a))
-    parts.push(new T.BoxGeometry(.62,.16,5.45).rotateX(.15).translate(0,.95,4.4).rotateY(a))
+  for(let i=0;i<steering.count;i++){
+    const a=i*2*Math.PI/steering.count+steering.phase
+    // One low-cost wedge per yoke keeps the same silhouette through the cut.
+    parts.push(new T.BoxGeometry(.72,.36,1.54).rotateX(-.298).translate(0,1.914,2.47).rotateY(a))
+    parts.push(new T.BoxGeometry(1.66,.56,5.62).rotateX(.15).translate(0,.61,4.4).rotateY(a))
+    parts.push(new T.BoxGeometry(.76,.16,5.45).rotateX(.15).translate(0,.95,4.4).rotateY(a))
   }
   parts.push(new T.CylinderGeometry(7.6,7.8,.26,28,1,true))
   const hull = mergeGeometries(parts)
@@ -177,7 +180,7 @@ export function createOrbit(loader: T.TextureLoader) {
       void main() {
         vec3 steel=mix(vec3(.05,.08,.11),vec3(.24,.32,.405),facing);
         float bearing=atan(local.x,local.z);
-        float girder=sin(3.5*(bearing-.13))*length(local.xz);
+        float girder=sin(${steering.count*.5}*(bearing-${steering.phase}))*length(local.xz);
         float panel=step(.15,fract(trace*2.66))*step(.12,fract(girder*1.04));
         steel*=.54+.52*panel;
         float lamps=step(.67,cos(bearing*84.))*smoothstep(6.4,7.3,trace);

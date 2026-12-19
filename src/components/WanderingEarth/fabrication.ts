@@ -73,6 +73,6 @@ export class Assembly {
       mesh.boundingSphere = null
     }
     place(0, 0, 0)
-    return place
+    return Object.assign(place, { mesh })
   }
 }

@@ -10,6 +10,20 @@
 - **发动机** 可环绕查看七条支臂、桁架、液压作动筒和环座。**喷口特写** 便于观察开合和转向。可停机单看机械动作。
 - 手动模式下拖动摇杆控制喷口，向右为 +X，向下为 +Z。聚焦摇杆后用方向键调整 0.5°，按住 Shift 微调 0.1°。双击、Home 或「回正」让喷口平缓回到中位。
 
+## 发动机模型与 Blender 工程
+
+[整机](https://easonxys.github.io/wandering-earth/?view=engine) 和 [喷口特写](https://easonxys.github.io/wandering-earth/?view=nozzle) 与电影近景使用同一个三维模型。每组支架的两个固定销分别连接上滑梁和下方双液压缸，另一端随万向节运动。喷口的 16 片耐火瓣与密封片错开半个扇区。全景沿用轻量实例，保留七组支架、喷口轮廓和推力方向。
+
+在项目根目录执行以下命令，可用相同的几何数据生成带原生驱动器和约束的 Blender 工程。已在 Blender 4.3.2 验证，命令中的 `blender` 也可换成可执行文件的绝对路径。
+
+```sh
+node tools/export-engine.mjs /tmp/engine.json
+blender -b --factory-startup --python-exit-code 1 --python tools/engine_blender.py -- /tmp/engine.json Planetary-Engine.blend
+blender -b --disable-autoexec Planetary-Engine.blend --python-exit-code 1 --python tools/check_engine.py
+```
+
+在 Blender 中选中「ENGINE · 发动机控制」，展开「对象属性 → 自定义属性」。开度、推力各为 0 到 1，X 和 Z 偏向各为 ±8°。Blender 中的尾焰是调节推力用的预览，网页保留实时着色器。修改生成的工程不会反向更新网页。
+
 ## 配乐与镜头同步
 
 默认配乐为阿鲲《太空电梯》，来自《流浪地球 2》电影原声大碟。项目随附的 `src/assets/space-elevator.mp3` 为 48 kHz 双声道录音，时长约 124.53 秒。首次播放从曲首开始，保持原速和音高。浏览器限制有声自动播放时，点击右上角「开启配乐」或按 M，从当前画面对应的音乐位置接入。
